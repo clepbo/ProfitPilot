@@ -9,6 +9,14 @@
 | Postgres | Neon | Free |
 | Files | Cloudflare R2 | Free tier (needs a card on file) |
 
+### Cold starts on the free API plan
+
+Render's free plan stops the API after 15 minutes without traffic; the next request waits while it starts again. What keeps that short:
+
+- On start, gunicorn runs `manage.py startup` once in its master process before opening the port (`backend/gunicorn.conf.py`): migrations as the schema owner, the RLS role check, and `check --deploy`. One Django import instead of four, and `preload_app` shares it with the workers.
+- The sign-in and sign-up pages call the API as soon as they open, so the server is waking while the person types, and they show a "waking up" note if a request takes more than a few seconds.
+- `.github/workflows/keep-warm.yml` pings `/api/health` every 10 minutes so staging rarely sleeps. One always-on free service uses about 744 of Render's 750 free hours a month. GitHub can delay scheduled runs, so an occasional cold start still happens. Delete the workflow on a paid plan (Starter, about $7/month, never sleeps and has 5x the CPU).
+
 Secrets are typed into each host's own settings page. Never commit them and never paste them into chat or issues.
 
 ## Branches and environments

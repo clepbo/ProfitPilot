@@ -17,11 +17,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project
 
 COPY . .
-RUN DJANGO_ENV=development python manage.py collectstatic --noinput
+# Precompiled bytecode: a cold start then skips compiling the app's modules.
+RUN DJANGO_ENV=development python manage.py collectstatic --noinput \
+    && python -m compileall -q -j 0 config core modules
 
 # Never run as root.
 RUN useradd --system --uid 10001 --home /app app && chown -R app /app
 USER app
 
 EXPOSE 8000
-CMD ["sh", "-c", "gunicorn config.wsgi:application --bind 0.0.0.0:${PORT:-8000} --workers ${WEB_CONCURRENCY:-2} --timeout 60 --access-logfile -"]
+# Settings (port, workers, preload) come from gunicorn.conf.py.
+CMD ["gunicorn", "config.wsgi:application", "--config", "gunicorn.conf.py"]

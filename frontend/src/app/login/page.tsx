@@ -12,11 +12,12 @@ export default async function LoginPage({
   const { next } = await searchParams;
   return (
     <AuthShell
-      title="Sign in"
+      title="Welcome back"
+      subtitle="Sign in to see how your business is doing."
       footer={
         <>
           New to ProfitPilot?{" "}
-          <Link href="/signup" className="underline">
+          <Link href="/signup" className="link">
             Create an account
           </Link>
         </>

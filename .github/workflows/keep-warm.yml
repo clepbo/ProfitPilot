@@ -1,0 +1,27 @@
+# Render's free plan stops the API after 15 minutes without traffic, and the
+# next visitor then waits about a minute while it starts again. This pings the
+# staging API's liveness endpoint (no database access, so Neon can still
+# sleep) every 10 minutes. One always-on free service uses about 744 of the
+# 750 free instance hours Render gives each month.
+# Delete this workflow when the API moves to a paid plan, or to let it sleep.
+name: Keep staging API warm
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Ping /api/health
+        env:
+          HEALTH_URL: https://profitpilot-api-staging-ryo9.onrender.com/api/health
+        run: |
+          if ! curl -fsS --max-time 150 --retry 2 --retry-delay 10 -o /dev/null "$HEALTH_URL"; then
+            echo "::warning::Staging API did not answer the keep-warm ping"
+          fi

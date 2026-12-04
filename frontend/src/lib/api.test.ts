@@ -1,4 +1,6 @@
-import { apiRequest, errorMessage } from "./api";
+import { apiRequest, errorMessage, resetApiCache } from "./api";
+
+beforeEach(() => resetApiCache());
 
 type Call = { url: string; init?: RequestInit };
 
@@ -32,6 +34,46 @@ describe("apiRequest", () => {
     const headers = calls[1]!.init?.headers as Record<string, string>;
     expect(headers["X-CSRFToken"]).toBe("tok123");
     expect(calls[1]!.init?.credentials).toBe("same-origin");
+  });
+
+  it("reuses the CSRF token across requests", async () => {
+    const { fetchImpl, calls } = recordingFetch([
+      json(200, { csrf_token: "tok1" }),
+      json(200, { detail: "ok" }),
+      json(200, { detail: "ok" }),
+    ]);
+    await apiRequest("/api/a", { method: "POST" }, fetchImpl);
+    await apiRequest("/api/b", { method: "POST" }, fetchImpl);
+    expect(calls.map((c) => c.url)).toEqual(["/api/auth/csrf", "/api/a", "/api/b"]);
+  });
+
+  it("retries once with a fresh token when the cached one is rejected", async () => {
+    const { fetchImpl, calls } = recordingFetch([
+      json(200, { csrf_token: "old" }),
+      json(200, { detail: "ok" }),
+      json(403, { detail: "CSRF check Failed" }),
+      json(200, { csrf_token: "new" }),
+      json(200, { detail: "ok" }),
+    ]);
+    await apiRequest("/api/a", { method: "POST" }, fetchImpl);
+    const result = await apiRequest("/api/b", { method: "POST" }, fetchImpl);
+    expect(result.ok).toBe(true);
+    const last = calls[4]!.init?.headers as Record<string, string>;
+    expect(last["X-CSRFToken"]).toBe("new");
+  });
+
+  it("does not retry other refusals", async () => {
+    const { fetchImpl, calls } = recordingFetch([
+      json(200, { csrf_token: "t" }),
+      json(403, { detail: "You don't have permission to do that." }),
+    ]);
+    const result = await apiRequest("/api/a", { method: "POST" }, fetchImpl);
+    expect(result).toEqual({
+      ok: false,
+      status: 403,
+      error: "You don't have permission to do that.",
+    });
+    expect(calls).toHaveLength(2);
   });
 
   it("does not fetch a CSRF token for reads", async () => {

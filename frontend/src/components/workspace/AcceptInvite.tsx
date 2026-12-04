@@ -41,7 +41,7 @@ export function AcceptInvite() {
   }, [hashToken]);
 
   if (hashToken === null || user === undefined)
-    return <p className="text-sm opacity-70">Loading…</p>;
+    return <p className="text-sm text-fg-muted">Loading…</p>;
 
   const token =
     hashToken || (typeof window !== "undefined" ? sessionStorage.getItem(STORAGE_KEY) : "") || "";
@@ -53,7 +53,7 @@ export function AcceptInvite() {
           This link is incomplete. Open the link from your email again, or sign in to see your
           invitations.
         </Notice>
-        <Link href="/app" className="text-sm underline">
+        <Link href="/app" className="link text-sm">
           Go to ProfitPilot
         </Link>
       </div>
@@ -67,16 +67,10 @@ export function AcceptInvite() {
           account with that address first.
         </p>
         <div className="flex gap-3">
-          <Link
-            href="/login?next=/invite"
-            className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white dark:bg-slate-100 dark:text-slate-900"
-          >
+          <Link href="/login?next=/invite" className="btn btn-primary">
             Sign in
           </Link>
-          <Link
-            href="/signup"
-            className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium dark:border-slate-700"
-          >
+          <Link href="/signup" className="btn btn-secondary">
             Create account
           </Link>
         </div>
@@ -109,7 +103,7 @@ export function AcceptInvite() {
         type="button"
         onClick={accept}
         disabled={busy || !user.email_verified}
-        className="w-full rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900"
+        className="btn btn-primary w-full py-2.5"
       >
         {busy ? "Please wait…" : "Accept invitation"}
       </button>
