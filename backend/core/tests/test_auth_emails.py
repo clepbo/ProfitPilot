@@ -57,12 +57,14 @@ def test_celery_delivery(settings: object) -> None:
     assert "<!doctype html>" in str(mail.outbox[0].message())
 
 
-def test_send_raises_when_transport_fails() -> None:
+def test_failed_inline_delivery_is_logged_not_raised(caplog: pytest.LogCaptureFixture) -> None:
     with (
-        mock.patch("core.accounts.emails.EmailMultiAlternatives.send", side_effect=OSError),
-        pytest.raises(OSError),
+        mock.patch("core.accounts.emails.EmailMultiAlternatives.send", side_effect=TimeoutError),
+        caplog.at_level("ERROR", logger="profitpilot.security"),
     ):
         emails.send("a@example.com", "deletion_requested", {})
+    assert "delivery failed" in caplog.text
+    assert "a@example.com" not in caplog.text
 
 
 def test_client_ip_trusts_only_configured_proxies(rf: object, settings: object) -> None:
