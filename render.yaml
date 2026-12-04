@@ -17,9 +17,7 @@ services:
     # Free instances have no pre-deploy step, so migrations and the RLS role
     # check run at start-up. Move bin/predeploy.sh to preDeployCommand on a
     # paid plan.
-    dockerCommand: >-
-      sh -c "./bin/predeploy.sh && exec gunicorn config.wsgi:application
-      --bind 0.0.0.0:$PORT --workers 2 --timeout 60 --access-logfile -"
+    dockerCommand: ./bin/start.sh
     healthCheckPath: /api/health
     autoDeployTrigger: checksPass
     envVars: &backend-env
