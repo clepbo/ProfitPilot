@@ -36,6 +36,6 @@ describe("LoginForm", () => {
     vi.stubGlobal("fetch", mockFetch(200, { id: "1", email: "a@example.com" }));
     render(<LoginForm next="https://evil.example" />);
     fillAndSubmit();
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/account"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/app"));
   });
 });

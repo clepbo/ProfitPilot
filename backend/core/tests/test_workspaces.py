@@ -392,3 +392,50 @@ def test_sign_in_is_audited_for_the_account() -> None:
     assert post(client, "/login", {"email": user.email, "password": PASSWORD}).status_code == 200
     with tenancy.scope(user_id=user.pk):
         assert list(AuditEvent.objects.values_list("action", flat=True)) == ["auth.login"]
+
+
+# --- Abuse protection ------------------------------------------------------------
+
+
+def test_workspace_writes_need_a_csrf_token() -> None:
+    from django.test import Client
+
+    _, _, business = owner_with_business()
+    user = make_user("csrf@example.com")
+    client = Client(enforce_csrf_checks=True)
+    client.force_login(user)
+    response = client.post(
+        "/api/businesses",
+        {"name": "X", "currency": "NGN", "timezone": "UTC"},
+        content_type="application/json",
+    )
+    assert response.status_code == 403
+    owner_client = Client(enforce_csrf_checks=True)
+    from core.models import User
+
+    owner_client.force_login(User.objects.get(email="owner@example.com"))
+    patched = owner_client.patch(
+        f"/api/b/{business['id']}", {"name": "Y"}, content_type="application/json"
+    )
+    assert patched.status_code == 403
+
+
+def test_invitations_are_rate_limited() -> None:
+    from core.accounts import ratelimit
+
+    _, owner_client, business = owner_with_business()
+    for i in range(ratelimit.INVITES_PER_BUSINESS.limit):
+        response = call(
+            owner_client,
+            "POST",
+            f"/b/{business['id']}/invitations",
+            {"email": f"p{i}@example.com", "role": "viewer"},
+        )
+        assert response.status_code == 201
+    response = call(
+        owner_client,
+        "POST",
+        f"/b/{business['id']}/invitations",
+        {"email": "one-more@example.com", "role": "viewer"},
+    )
+    assert response.status_code == 429

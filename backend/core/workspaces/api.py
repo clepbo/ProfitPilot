@@ -295,6 +295,7 @@ def invite(
 ) -> Status[InvitationCreated]:
     me = current_membership(request)
     ratelimit.hit(ratelimit.INVITES_PER_BUSINESS, str(business_id))
+    ratelimit.hit(ratelimit.INVITES_PER_USER, str(me.user_id))
     if Membership.objects.filter(user__email=payload.email).exists():
         raise HttpError(400, "That person is already a member of this business.")
     # A new invitation replaces any open one for the same address.
@@ -325,6 +326,7 @@ def resend_invite(
 ) -> InvitationCreated:
     me = current_membership(request)
     ratelimit.hit(ratelimit.INVITES_PER_BUSINESS, str(business_id))
+    ratelimit.hit(ratelimit.INVITES_PER_USER, str(me.user_id))
     inv = (
         Invitation.objects.select_for_update()
         .filter(id=invitation_id, accepted_at__isnull=True, revoked_at__isnull=True)

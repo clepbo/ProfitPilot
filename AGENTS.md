@@ -16,6 +16,7 @@ Follow the six rules in [ARCHITECTURE_ESSENTIALS.md](docs/ARCHITECTURE_ESSENTIAL
 
 Also:
 
+- Tenant tables subclass `core.models.TenantModel`, get an RLS migration (`core.rls.enable_tenant_rls`), and workspace endpoints live under `/api/b/{business_id}/` with `@workspace(Perm.X)`. See ARCHITECTURE.md section 2.
 - `backend/core/` must stay industry-neutral. Restaurant logic belongs in `backend/modules/restaurant/`.
 - Never connect the app with a database role that has `BYPASSRLS` or superuser. Migrations use `DATABASE_MIGRATE_URL`.
 - Never commit real customer data. Test data is synthetic (`backend/modules/restaurant/tests/fixtures/`).

@@ -60,7 +60,18 @@ Database roles: migrations run as the schema owner (`DATABASE_MIGRATE_URL`). The
 
 **Guarantee test:** an automated test suite creates two businesses and asserts every API endpoint and every task returns 404/empty for the other business's IDs. This covers the acceptance criterion "Separate businesses cannot access one another's data".
 
-Audit: an append-only `AuditEvent(business_id, user_id, action, target, at)` for logins, uploads, mapping confirmations, report generation, exports and membership changes.
+Audit: an append-only `AuditEvent(business_id, actor_id, action, target, at)` for logins, uploads, mapping confirmations, report generation, exports and membership changes.
+
+### How it is built (M2)
+
+- **Code.** `core/workspaces/`: `tenancy.scope()` opens a transaction and sets the context variable read by `TenantManager` plus the transaction-local Postgres settings `app.business_id`, `app.user_id`, `app.user_email` (`set_config(..., true)`, safe with PgBouncer transaction pooling). The `@workspace(Perm.X)` decorator takes the business from `/api/b/{business_id}/...`, loads the caller's membership inside that scope (404 if none, 403 if the role lacks the permission) and runs the view there. Tenant models subclass `TenantModel`; `Model.objects` raises `TenantContextMissing` outside a scope, `Model.unscoped` is for deliberate cross-business reads (still filtered by RLS).
+- **Policies** (`core/rls.py`, migration `0003`). Every tenant table: `ENABLE` + `FORCE ROW LEVEL SECURITY` and `tenant_isolation` (`business_id = app.business_id`, all commands). Extra read-only policies: a user's own memberships (`user_id = app.user_id`, for the switcher), open invitations addressed to the user's verified email, and businesses the user belongs to or is invited to. `core_auditevent` has SELECT and INSERT policies only, so the app role can never update or delete an event. Account-level events (sign-in, sign-out) have no business and are visible only to their actor.
+- **New tenant tables** subclass `TenantModel` and add `RunSQL(enable_tenant_rls(table), disable_tenant_rls(table))`. `core/tests/test_rls.py` fails for a tenant table without forced RLS and a policy; `core/tests/test_isolation.py` reads the API schema and calls every `/b/{business_id}` endpoint as an outsider, and fails for any new non-workspace endpoint until it is reviewed and listed.
+- **Tests run under RLS.** CI connects as a superuser, which skips RLS, so `conftest.py` switches every database test to a restricted role (`SET ROLE pp_test_app`, `NOSUPERUSER NOBYPASSRLS`).
+- **Permissions** (`core/workspaces/permissions.py`). Owner: everything. Manager: view, generate and export reports. Analyst: view, manage datasets (upload, map, confirm), generate and export reports. Viewer: view dashboards and reports. Only Owners manage members, business settings and see the activity log. A business always keeps at least one Owner (owner rows are locked while roles change).
+- **Invitations.** 7-day, single-use links; only a SHA-256 of the token is stored. Only a signed-in, verified user whose email is the invited address can accept, so a forwarded link is useless to others. Because of that, the inviter also gets the link once in the API response and can share it directly when email doesn't arrive (staging's Resend account has no verified domain yet), and invitees see open invitations in the app after signing in. Rate limits: 30 invitations per business and 50 per user per hour, 10 new businesses per user per hour.
+- **Storage** (`core/storage.py`). Keys are built only through `business_key(business_id, ...)` from safe path segments; `signed_download_url` refuses any key outside the business's prefix and signs for 5 minutes.
+- **Known limit.** Deleting a user or a business needs a privileged path (rows of other tenants are invisible to the app role); account deletion processing (M9) must run as a separate role.
 
 ---
 
@@ -76,7 +87,7 @@ Code: `backend/core/accounts/`, model `core.User` (email is the login; UUID ids)
 - **Passwords.** Argon2 hashing; at least 8 characters; common, numeric, too-similar and breached passwords (Have I Been Pwned range API, k-anonymity, fails open if the service is down) are refused.
 - **Rate limits** in Redis: per IP and per account for login, sign-up, reset and resend. Five wrong passwords lock that email for 15 minutes and email the owner. A global hourly cap (`EMAIL_HOURLY_LIMIT`) protects the email provider's quota.
 - **Account settings.** Change password, change email (confirmed from the new address; the old one is told), and request deletion. All need the current password. Deletion requests are recorded on the user and processed by platform staff (M8).
-- **Security log.** Logger `profitpilot.security` records sign-ins, failures, lockouts and account changes with user id and IP, never passwords, tokens or emails. Business-scoped `AuditEvent` rows arrive with workspaces (M2).
+- **Security log.** Logger `profitpilot.security` records sign-ins, failures, lockouts and account changes with user id and IP, never passwords, tokens or emails. Business-scoped `AuditEvent` rows (append-only, see section 2) record membership changes and sign-ins.
 
 ## 3. How industry modules plug in
 
