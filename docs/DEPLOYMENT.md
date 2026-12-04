@@ -73,12 +73,13 @@ Every deploy runs `manage.py check_db_role` and fails on purpose if `DATABASE_UR
 ## 4. Render (API, Redis, worker)
 
 1. **New → Blueprint**, connect the GitHub repo, and pick `render.yaml`. It creates `profitpilot-api-staging` and `profitpilot-redis-staging`, both deploying the `staging` branch.
-2. When asked, enter:
+2. `DJANGO_CSRF_TRUSTED_ORIGINS` is already set in `render.yaml` to the staging web address (`https://profitpilot-git-staging-profit-pilot6.vercel.app`); without it the API refuses sign-in. `FRONTEND_URL` (where links in emails point) is set to the same address. When asked, enter the secrets:
 
    | Variable | Value |
    |---|---|
    | `DJANGO_SECRET_KEY` | output of `python -c "import secrets; print(secrets.token_urlsafe(64))"` |
-   | `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://profitpilot-git-staging-profit-pilot6.vercel.app` |
+   | `EMAIL_URL` | SMTP connection string from step 6 |
+   | `DEFAULT_FROM_EMAIL` | e.g. `ProfitPilot <no-reply@yourdomain.com>` (domain verified in step 6) |
    | `DATABASE_URL` | Neon `profitpilot_app` pooled string (step 2) |
    | `DATABASE_MIGRATE_URL` | Neon `neondb_owner` direct string (step 2) |
    | `STORAGE_ENDPOINT_URL` | R2 endpoint (step 3.3) |
@@ -94,6 +95,20 @@ Every deploy runs `manage.py check_db_role` and fails on purpose if `DATABASE_UR
 
 Still to do once the Render API exists: **Settings → Environment Variables → `BACKEND_URL`** = the Render staging API URL (e.g. `https://profitpilot-api-staging.onrender.com`), environment **Preview**, branch **staging**. Then redeploy `staging` and open `/status`: it should say *All systems running*.
 
+## 6. Email (sign-up, password reset, invites)
+
+The API refuses to start in production without `EMAIL_URL`, because sign-up and password reset depend on email.
+
+1. Create an account with any transactional email provider that offers SMTP (Resend and Brevo both have free tiers).
+2. Verify your sending domain there (it gives you DNS records to add). Until you own a domain, most providers only deliver to your own address, which is enough for testing.
+3. Create SMTP credentials and build the connection string: `smtp+tls://<user>:<password>@<host>:587`. Put it in Render as `EMAIL_URL`; never commit it.
+4. Keep `EMAIL_HOURLY_LIMIT` below the provider's free allowance (default 100 per hour). When the cap is hit, emails stop and an error is logged instead of using up the quota.
+5. `EMAIL_DELIVERY=inline` sends during the request, which works without the paid worker. Switch to `celery` once the worker runs.
+
+### Client IP for rate limits
+
+Per-IP limits use the TCP peer by default (`TRUSTED_PROXY_HOPS=0`). Behind Render and Vercel that peer is a proxy, so all visitors share one IP for those limits; the per-account limits and lockouts still work. Before launch (M9), confirm how many proxies append to `X-Forwarded-For` on the live setup and set `TRUSTED_PROXY_HOPS` to exactly that number. A higher number lets callers forge their IP.
+
 ## Rotating a secret
 
-Change it at the source (Neon, R2, or generate a new Django key), update the value in Render or Vercel, and redeploy. Rotating `DJANGO_SECRET_KEY` signs everyone out.
+Change it at the source (Neon, R2, or generate a new Django key), update the value in Render or Vercel, and redeploy. Rotating `DJANGO_SECRET_KEY` signs everyone out. Rotating `EMAIL_URL` credentials needs no other change.

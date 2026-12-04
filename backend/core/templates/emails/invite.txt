@@ -1,0 +1,8 @@
+{% autoescape off %}
+{{ inviter_name }} invited you to join {{ business_name }} on {{ product_name }}.
+
+Accept the invitation:
+{{ link }}
+
+This invitation expires in {{ ttl_days }} days. If you weren't expecting it, ignore this email.
+{% endautoescape %}

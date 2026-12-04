@@ -1,0 +1,7 @@
+{% extends "emails/_base.html" %}
+{% block content %}
+<p>Someone tried to create a {{ product_name }} account with this email address, which already has an account.</p>
+<p>If it was you, sign in instead, or reset your password if you've forgotten it.</p>
+<p style="margin:24px 0"><a href="{{ link }}" style="background:#0f172a;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block">Reset password</a></p>
+<p>If it wasn't you, no action is needed. Your account is unchanged.</p>
+{% endblock %}

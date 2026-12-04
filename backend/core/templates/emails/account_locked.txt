@@ -1,0 +1,8 @@
+{% autoescape off %}
+We paused sign-in to your {{ product_name }} account for {{ minutes }} minutes after several wrong passwords.
+
+If this was you, wait and try again, or reset your password:
+{{ link }}
+
+If it wasn't you, someone may be guessing your password. Resetting it is a good idea.
+{% endautoescape %}
