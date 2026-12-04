@@ -23,5 +23,8 @@ def test_register_rejects_duplicate_keys() -> None:
         name: str = "Fake"
         version: str = "9"
 
+        def dataset_tables(self) -> tuple[base.TableSpec, ...]:
+            return ()
+
     with pytest.raises(ValueError, match="already registered"):
         base.register(Impostor())

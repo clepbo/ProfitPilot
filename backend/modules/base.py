@@ -1,6 +1,30 @@
 """The contract every industry module implements, and the registry."""
 
+from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    """One column a module's table expects. `synonyms` are other headers that
+    businesses commonly use for it (e.g. "Transaction_Date" for "order_datetime")."""
+
+    key: str
+    label: str
+    required: bool = False
+    synonyms: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class TableSpec:
+    """One table of a module's dataset, e.g. "orders". `synonyms` are sheet or
+    file names that usually hold it."""
+
+    key: str
+    label: str
+    description: str = ""
+    synonyms: tuple[str, ...] = ()
+    fields: tuple[FieldSpec, ...] = field(default_factory=tuple)
 
 
 @runtime_checkable
@@ -18,6 +42,11 @@ class IndustryModule(Protocol):
     @property
     def version(self) -> str:
         """Bumped whenever calculations change, so every report run is traceable."""
+        ...
+
+    def dataset_tables(self) -> tuple[TableSpec, ...]:
+        """The tables a business uploads for this module, with column synonyms.
+        The platform uses them to guess which sheet holds which table."""
         ...
 
 

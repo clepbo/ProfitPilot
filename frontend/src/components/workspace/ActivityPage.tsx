@@ -18,7 +18,23 @@ const LABELS: Record<string, string> = {
   "membership.role_changed": "Changed a member's role",
   "membership.removed": "Removed a member",
   "membership.left": "Left the business",
+  "upload.created": "Started a data upload",
+  "upload.discarded": "Discarded a data upload",
+  "upload.file_added": "Uploaded a file",
+  "upload.file_replaced": "Replaced a file",
+  "upload.file_removed": "Removed a file",
+  "upload.file_rejected": "Rejected a file",
+  "upload.file_inspected": "Inspected a file",
 };
+
+/** The file name, for upload events. Shown as text only. */
+function detail(e: AuditEvent): string {
+  if (e.action === "membership.role_changed")
+    return ` (${String(e.data.from)} → ${String(e.data.to)})`;
+  if (e.action.startsWith("upload.file_") && typeof e.data.name === "string")
+    return `: ${e.data.name}`;
+  return "";
+}
 
 export function ActivityPage() {
   const { business } = useWorkspace();
@@ -64,12 +80,12 @@ export function ActivityPage() {
                 </span>
                 <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pt-1.5 text-sm">
                   <p>
-                    <span className="font-medium">{e.actor_name || "Someone"}</span>{" "}
+                    <span className="font-medium">
+                      {e.actor_name || (e.actor_id ? "Someone" : "ProfitPilot")}
+                    </span>{" "}
                     <span className="text-fg-muted">
                       {(LABELS[e.action] ?? e.action).toLowerCase()}
-                      {e.action === "membership.role_changed"
-                        ? ` (${String(e.data.from)} → ${String(e.data.to)})`
-                        : ""}
+                      {detail(e)}
                     </span>
                   </p>
                   <time dateTime={e.at} className="text-xs text-fg-muted">

@@ -74,7 +74,22 @@ Every deploy runs `manage.py check_db_role` and fails on purpose if `DATABASE_UR
 4. **Stay inside the free tier and get warned.** R2 has no hard spending cap, so set these:
    - **Billing → Billable Usage → Set Budget Alert** at **$1**. Anything above $0 means the free tier was exceeded, so this emails you as soon as projected spend leaves the free tier.
    - **R2 → `profitpilot-staging` → Settings → Object lifecycle rules**: delete objects after 30 days. Staging data is disposable and this keeps storage well under 10 GB.
-   - The app itself will refuse uploads once the bucket nears its storage budget (planned with the upload work in M3).
+   - The app keeps its own ceiling: `STORAGE_TOTAL_QUOTA_MB` (default 9216, under the 10 GB free tier) for the whole bucket and `STORAGE_BUSINESS_QUOTA_MB` (default 1024) per business. Bytes are reserved when an upload starts, so new uploads are refused before the bucket goes over. At `STORAGE_ALERT_PERCENT` (default 80%) the API logs `storage.nearly_full` and emails `OPS_ALERT_EMAILS`, at most once a day.
+   - With the 30-day lifecycle rule, staging uploads older than 30 days disappear from the bucket while their rows remain (the app's usage counter then over-counts, which only errs on the safe side). Don't use that rule in production.
+5. **Let browsers upload directly** (files never pass through the API). **R2 → `profitpilot-staging` → Settings → CORS policy**:
+
+   ```json
+   [
+     {
+       "AllowedOrigins": ["https://profitpilot-git-staging-profit-pilot6.vercel.app"],
+       "AllowedMethods": ["PUT"],
+       "AllowedHeaders": ["content-type"],
+       "MaxAgeSeconds": 3600
+     }
+   ]
+   ```
+
+   Add the production site's origin at launch. Never use `*`. Upload URLs are signed for 5 minutes and for one object, with the size and content type in the signature.
 
    R2 free tier, per month: 10 GB-month storage, 1 million Class A operations (writes, lists), 10 million Class B operations (reads). Egress is free.
 
@@ -93,15 +108,20 @@ Every deploy runs `manage.py check_db_role` and fails on purpose if `DATABASE_UR
    | `STORAGE_ENDPOINT_URL` | R2 endpoint (step 3.3) |
    | `STORAGE_BUCKET` | `profitpilot-staging` |
    | `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` | R2 token (step 3.3) |
+   | `OPS_ALERT_EMAILS` | where "storage nearly full" alerts go (comma-separated) |
 
 3. After the first deploy, `https://<service>.onrender.com/api/health/ready` should return `"status": "ok"`.
-4. Worker: uncomment the `profitpilot-worker-staging` block in `render.yaml` when upload processing (M3) needs it in staging. It costs about $7/month.
+4. Background jobs: staging has no worker (Render's free plan has none), so `render.yaml` sets `JOB_RUNNER=thread`: file inspection runs in a background thread of the API process and the page shows its progress. If the API restarts mid-job, the file shows "Try again". When the paid worker is added (uncomment `profitpilot-worker-staging`, about $7/month), set `JOB_RUNNER=celery` on both services.
+
+   Upload limits (all optional): `UPLOAD_MAX_FILE_MB` (50), `UPLOAD_MAX_FILES_PER_UPLOAD` (20), `UPLOAD_MAX_ROWS_PER_SHEET` (500000), `UPLOAD_MAX_COLUMNS` (200), `UPLOAD_MAX_SHEETS` (50), `UPLOAD_MAX_UNCOMPRESSED_MB` (400), `UPLOAD_PENDING_TTL_HOURS` (24). The free instance has 512 MB of memory, so raise the size limits only with a bigger instance.
 
 ## 5. Vercel (web)
 
 **Done on 2026-12-04:** project `profitpilot` in the ProfitPilot team, linked to this repo, root directory `frontend`, Next.js, Node 22. Production branch is `main`; the `staging` branch gets the stable URL in the table above.
 
 **Done on 2026-12-04:** `BACKEND_URL` = `https://profitpilot-api-staging-ryo9.onrender.com` (environment **Preview**, branch **staging**). Without it the site proxies `/api/*` to localhost and sign-up shows "We couldn't reach ProfitPilot". `BACKEND_URL` is read at build time, so redeploy `staging` after changing it, then open `/status`: it should say *All systems running*.
+
+**For uploads:** set `STORAGE_UPLOAD_ORIGIN` = the R2 S3 endpoint (`https://<account id>.r2.cloudflarestorage.com`) for the same environment and branch, then redeploy. The site's Content-Security-Policy only lets the browser connect to that origin besides itself; without it, uploads fail with a network error. It is not a secret.
 
 ## 6. Email (sign-up, password reset, invites)
 

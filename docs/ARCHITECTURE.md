@@ -132,7 +132,7 @@ UPLOADED → INSPECTED → MAPPED → VALIDATED → CONFIRMED → PROCESSED → 
                                                         ↘ FAILED (with reason)
 ```
 
-1. **Upload.** Browser uploads directly to object storage with a pre-signed URL (keeps large files off the API server). A `SourceFile` row records name, size, checksum. Files can be removed or replaced until processing starts. **[Assumption]** 50 MB per file limit for MVP.
+1. **Upload.** Browser uploads directly to object storage with a pre-signed URL (keeps large files off the API server). A `SourceFile` row records name, size, checksum. Files can be removed or replaced until processing starts. 50 MB per file by default (`UPLOAD_MAX_FILE_MB`).
 2. **Inspect** (light queue). Read sheet names, headers, row counts and a 50-row preview. Guess which sheet is which table using the module's synonyms.
 3. **Map** (user). Guided mapping screen; user confirms sheet→table and column→field.
 4. **Validate** (heavy queue). Apply mapping, run Pandera + module checks. Every problem becomes a `ValidationIssue(row_ref, field, severity, code, message, suggestion)`. Rows are tagged valid / warning / error; **nothing is deleted or modified in the source**. Produces the data-quality summary (received, valid, warnings, needing correction, unmatched fields, recommended fixes).
@@ -141,6 +141,20 @@ UPLOADED → INSPECTED → MAPPED → VALIDATED → CONFIRMED → PROCESSED → 
 7. **Ready.** Dashboard available; the `ReportRun` appears in report history.
 
 Reliability: tasks are idempotent (keyed by job id), have time limits and limited retries, and any exception sets `FAILED` with a user-readable message plus a stack trace visible only to platform admins. The admin interface lists jobs across businesses for monitoring.
+
+### How it is built (M3: upload, inspection, preview)
+
+Code: `backend/core/uploads/` (industry-neutral), models `DataUpload`, `SourceFile`, `Job`, `StorageUsage` in `core/models.py`, UI in `frontend/src/components/uploads/` (`/b/{id}/data`).
+
+- **Who.** Every upload endpoint needs `Perm.MANAGE_DATASETS` (Owner, Analyst). Raw files can hold customer details, so Managers and Viewers never see them.
+- **Direct-to-storage upload.** `POST .../uploads/{uid}/files` checks the name (`.xlsx` or `.csv` only), the declared size (`UPLOAD_MAX_FILE_MB`), the file count and the quota, then returns a PUT URL signed for 5 minutes for one generated key `businesses/{bid}/uploads/{uid}/{file id}.{ext}`, with `Content-Length` and `Content-Type` in the signature. The user's file name is only ever displayed (cleaned of folders and control characters). `.../complete` checks the stored size with a HEAD request, then queues inspection. R2 supports only presigned PUT (no POST policies), and the bucket needs a CORS rule for the site's origin; the site's CSP allows `STORAGE_UPLOAD_ORIGIN`.
+- **Safety checks** (`core/uploads/safety.py`, on the stored bytes): content must match the extension; old `.xls`, encrypted workbooks, macros (`vbaProject.bin`, macro-enabled content types), zip bombs (compression ratio, total and shared-strings size caps) and binary "CSV" files are refused; XML goes through defusedxml (openpyxl uses it automatically), so entity tricks are refused; sheet, row and column caps are enforced while streaming. A refused file is deleted from storage at once and keeps a plain-language reason. `neutralize_formula()` is the guard every spreadsheet or CSV export must use (M7).
+- **Inspection** (`inspect.py`, `tasks.py`): streamed reading (openpyxl read-only with `reset_dimensions()`, `csv` with encoding and delimiter detection). For each sheet: header row, columns with a rough type and blank count, row count, empty rows and up to 50 preview rows (a per-file cell budget keeps the result small). Nothing is changed or dropped silently; anything skipped (rows above the header, empty rows) is listed as a note.
+- **Table detection** (`detect.py`): the module's `dataset_tables()` (`modules.base.TableSpec`, `FieldSpec` with synonyms) are matched by normalised sheet and column names; required fields count double. The guess, matched columns, missing required fields and unrecognised columns are shown; the user confirms in mapping (M4).
+- **Jobs.** `Job` rows hold status, progress, the current step and a user-readable error. `JOB_RUNNER=celery` queues to the worker; `JOB_RUNNER=thread` (staging on Render's free plan, no worker) runs the task in a background thread of the API process. Unexpected errors end in `FAILED` with a generic message and a logged traceback; "Try again" re-queues failed or stuck jobs.
+- **Stages.** An upload is `uploaded` while files arrive or are inspected and `inspected` once every remaining file is read. Files can be added, replaced or removed only in those two stages.
+- **Quota.** Per business: sum of its files (under RLS). Whole bucket: one `StorageUsage` row updated with a conditional `UPDATE ... WHERE bytes_used + n <= limit`, so concurrent uploads can't overshoot. Operators are emailed at `STORAGE_ALERT_PERCENT`. Files whose upload never completed are deleted after `UPLOAD_PENDING_TTL_HOURS`, checked whenever the business starts a file or lists uploads (no scheduler needed).
+- **Audit.** `upload.created`, `upload.file_added`, `upload.file_replaced`, `upload.file_removed`, `upload.file_rejected`, `upload.file_inspected`, `upload.discarded`, with the file name, size and kind (never contents).
 
 Saved datasets: each new period's upload creates a new `DatasetVersion`; reports can combine versions for period comparisons. **[Assumption]** For MVP, a new upload for the same business appends or replaces by date range; exact merge rules to be agreed.
 
