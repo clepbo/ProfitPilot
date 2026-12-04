@@ -2,14 +2,16 @@
 # Apply it from the Render dashboard: New > Blueprint > pick this repo.
 # Values marked `sync: false` are asked for once in the dashboard and stored
 # in Render's secret store; they are never committed. See docs/DEPLOYMENT.md.
-# Deploys happen on every merge to main, after GitHub checks pass.
+# This is the STAGING stack: it deploys the `staging` branch after GitHub
+# checks pass. Production gets its own blueprint before launch (issue #62).
 
 services:
   - type: web
-    name: profitpilot-api
+    name: profitpilot-api-staging
     runtime: docker
     plan: free
     region: frankfurt
+    branch: staging
     rootDir: backend
     dockerfilePath: ./Dockerfile
     # Free instances have no pre-deploy step, so migrations and the RLS role
@@ -34,7 +36,7 @@ services:
       - key: REDIS_URL
         fromService:
           type: keyvalue
-          name: profitpilot-redis
+          name: profitpilot-redis-staging
           property: connectionString
       - key: STORAGE_ENDPOINT_URL
         sync: false
@@ -50,10 +52,11 @@ services:
   # Background workers have no free plan on Render (Starter is about $7 a
   # month). Uncomment when you are ready to run uploads processing in staging.
   # - type: worker
-  #   name: profitpilot-worker
+  #   name: profitpilot-worker-staging
   #   runtime: docker
   #   plan: starter
   #   region: frankfurt
+  #   branch: staging
   #   rootDir: backend
   #   dockerfilePath: ./Dockerfile
   #   dockerCommand: celery -A config worker --loglevel=info --concurrency=2
@@ -61,7 +64,7 @@ services:
   #   envVars: *backend-env
 
   - type: keyvalue
-    name: profitpilot-redis
+    name: profitpilot-redis-staging
     plan: free
     region: frankfurt
     # Queues must not silently drop jobs when memory is full.
