@@ -71,3 +71,15 @@ def test_production_refuses_unsafe_config(override: dict[str, str], message: str
     result = _load(env)
     assert result.returncode != 0
     assert message in result.stderr
+
+
+def test_password_hasher_uses_owasp_argon2_parameters() -> None:
+    from core.accounts.hashers import TunedArgon2PasswordHasher
+
+    assert TunedArgon2PasswordHasher.algorithm == "argon2"
+    assert TunedArgon2PasswordHasher.memory_cost >= 19 * 1024
+    assert TunedArgon2PasswordHasher.time_cost >= 2
+    hasher = TunedArgon2PasswordHasher()
+    encoded = hasher.encode("correct horse battery", hasher.salt())
+    assert hasher.verify("correct horse battery", encoded)
+    assert not hasher.must_update(encoded)

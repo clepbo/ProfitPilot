@@ -126,6 +126,15 @@ DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
 if IS_PRODUCTION:
     DATABASES["default"].setdefault("OPTIONS", {})["sslmode"] = "require"
 
+# The schema-owner role, used only by `manage.py startup` to apply migrations
+# before the web server starts (bin/start.sh). Request handling always uses
+# "default". Not defined in tests, which migrate the test database directly.
+if env.str("DATABASE_MIGRATE_URL", default="") and DJANGO_ENV != "test":
+    DATABASES["migrate"] = env.db("DATABASE_MIGRATE_URL")
+    DATABASES["migrate"]["CONN_MAX_AGE"] = 0
+    if IS_PRODUCTION:
+        DATABASES["migrate"].setdefault("OPTIONS", {})["sslmode"] = "require"
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Auth -------------------------------------------------------------------
@@ -134,7 +143,8 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "core.User"
 
 PASSWORD_HASHERS = [
-    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    # Argon2id with OWASP's recommended cost (see core/accounts/hashers.py).
+    "core.accounts.hashers.TunedArgon2PasswordHasher",
     # Kept so hashes made by older hashers still verify; they are upgraded
     # to Argon2 on the user's next successful login.
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",

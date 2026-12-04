@@ -15,8 +15,9 @@ services:
     rootDir: backend
     dockerfilePath: ./Dockerfile
     # Free instances have no pre-deploy step, so migrations and the RLS role
-    # check run at start-up. Move bin/predeploy.sh to preDeployCommand on a
-    # paid plan.
+    # check run at start-up, inside gunicorn before the port opens
+    # (gunicorn.conf.py). On a paid plan, bin/predeploy.sh can also be the
+    # preDeployCommand.
     dockerCommand: ./bin/start.sh
     healthCheckPath: /api/health
     autoDeployTrigger: checksPass

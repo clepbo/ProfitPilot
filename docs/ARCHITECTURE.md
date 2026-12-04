@@ -33,7 +33,8 @@ backend/
     base.py          # IndustryModule contract + registry
     restaurant/      # Layer B: Restaurant Intelligence module
   config/            # Django settings, URLs, Celery app
-  bin/predeploy.sh   # migrations (owner role) + RLS role check (app role)
+  bin/start.sh       # container start: gunicorn runs `manage.py startup` (migrate as owner, RLS role check, deploy checks) before opening the port
+  gunicorn.conf.py   # preload + the startup hook
 frontend/            # Next.js app (workspace UI + /print report pages)
 docs/                # PRD, architecture, deployment
 docker/              # local Postgres role setup, local S3 config

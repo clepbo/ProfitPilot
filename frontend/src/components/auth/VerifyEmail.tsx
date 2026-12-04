@@ -36,7 +36,7 @@ export function VerifyEmail() {
     return (
       <div className="flex flex-col gap-4">
         <Notice tone={result.ok ? "success" : "error"}>{result.message}</Notice>
-        <Link href={result.ok ? "/login" : "/account"} className="text-sm underline">
+        <Link href={result.ok ? "/login" : "/account"} className="link text-sm">
           {result.ok ? "Go to sign in" : "Go to your account to request a new link"}
         </Link>
       </div>
@@ -48,7 +48,7 @@ export function VerifyEmail() {
       type="button"
       onClick={confirm}
       disabled={busy}
-      className="w-full rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900"
+      className="btn btn-primary w-full py-2.5"
     >
       {busy ? "Please wait…" : "Confirm my email"}
     </button>

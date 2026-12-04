@@ -101,12 +101,12 @@ export function BusinessForm({
             <option key={c} value={c} />
           ))}
         </datalist>
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="font-medium">Time zone</span>
+        <label className="flex flex-col gap-1.5">
+          <span className="label">Time zone</span>
           <select
             name="timezone"
             defaultValue={zones.includes(defaultZone) ? defaultZone : "UTC"}
-            className="rounded-md border border-slate-300 bg-transparent px-3 py-2 text-base dark:border-slate-700"
+            className="input"
           >
             {zones.map((z) => (
               <option key={z} value={z}>
@@ -114,11 +114,13 @@ export function BusinessForm({
               </option>
             ))}
           </select>
-          <span className="text-xs opacity-60">
-            Dates in your uploads are read in this time zone.
-          </span>
+          <span className="hint">Dates in your uploads are read in this time zone.</span>
         </label>
-        {disabled ? null : <SubmitButton busy={busy}>{submitLabel}</SubmitButton>}
+        {disabled ? null : (
+          <SubmitButton busy={busy} full={false}>
+            {submitLabel}
+          </SubmitButton>
+        )}
       </fieldset>
     </form>
   );

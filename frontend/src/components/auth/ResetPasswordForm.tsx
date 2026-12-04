@@ -18,7 +18,7 @@ export function ResetPasswordForm() {
     return (
       <Notice tone="error">
         This link is incomplete.{" "}
-        <Link href="/forgot-password" className="underline">
+        <Link href="/forgot-password" className="link">
           Request a new one
         </Link>
         .
@@ -46,7 +46,7 @@ export function ResetPasswordForm() {
     return (
       <Notice tone="success">
         {done}{" "}
-        <Link href="/login" className="underline">
+        <Link href="/login" className="link">
           Sign in
         </Link>
       </Notice>

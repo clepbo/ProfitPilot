@@ -1,18 +1,132 @@
 @import "tailwindcss";
 
+/*
+ * ProfitPilot design tokens. Surfaces and text read CSS variables, so every
+ * component follows light and dark mode without its own dark: classes.
+ * Brand colour: emerald (growth, profit). Neutrals: slate.
+ */
+
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-muted: #f1f4f8;
+  --border: #e3e8ef;
+  --border-strong: #cbd5e1;
+  --fg: #0f172a;
+  --fg-muted: #5b6b82;
+  --ring: rgb(16 185 129 / 0.35);
+  --sidebar: #0b1324;
+  --sidebar-hover: #16213a;
+  --sidebar-active: #1c2a47;
+  --sidebar-fg: #c7d2e3;
+  --sidebar-fg-muted: #7c8aa5;
+  --sidebar-border: #1a2540;
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0b1120;
-    --foreground: #e2e8f0;
+    --bg: #070b14;
+    --surface: #0f1626;
+    --surface-muted: #141d30;
+    --border: #1e293b;
+    --border-strong: #334155;
+    --fg: #e5ebf4;
+    --fg-muted: #8a99b2;
+    --ring: rgb(52 211 153 / 0.35);
+    --sidebar: #0a101d;
+    --sidebar-hover: #131c2f;
+    --sidebar-active: #18243c;
+    --sidebar-border: #172036;
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
   }
 }
 
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-hover: var(--sidebar-hover);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-fg: var(--sidebar-fg);
+  --color-sidebar-fg-muted: var(--sidebar-fg-muted);
+  --color-sidebar-line: var(--sidebar-border);
+  --color-brand-50: #ecfdf5;
+  --color-brand-100: #d1fae5;
+  --color-brand-200: #a7f3d0;
+  --color-brand-300: #6ee7b7;
+  --color-brand-400: #34d399;
+  --color-brand-500: #10b981;
+  --color-brand-600: #059669;
+  --color-brand-700: #047857;
+  --color-brand-800: #065f46;
+  --color-brand-900: #064e3b;
+  --shadow-card: var(--shadow-card);
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "Noto Sans", sans-serif;
+}
+
+html {
+  color-scheme: light dark;
+}
+
 body {
-  background: var(--background);
-  color: var(--foreground);
+  background: var(--bg);
+  color: var(--fg);
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-line bg-surface shadow-card;
+  }
+
+  .input {
+    @apply w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-[15px] text-fg shadow-xs transition outline-none placeholder:text-fg-muted/70 focus:border-brand-500 focus:ring-4 focus:ring-(--ring) disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .label {
+    @apply text-sm font-medium text-fg;
+  }
+
+  .hint {
+    @apply text-xs text-fg-muted;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold whitespace-nowrap transition focus-visible:ring-4 focus-visible:ring-(--ring) focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-primary {
+    @apply bg-brand-600 text-white shadow-xs hover:bg-brand-700;
+  }
+
+  .btn-secondary {
+    @apply border border-line-strong bg-surface text-fg shadow-xs hover:bg-surface-muted;
+  }
+
+  .btn-ghost {
+    @apply text-fg-muted hover:bg-surface-muted hover:text-fg;
+  }
+
+  .btn-danger {
+    @apply bg-red-600 text-white shadow-xs hover:bg-red-700;
+  }
+
+  .btn-sm {
+    @apply rounded-md px-2.5 py-1.5 text-xs;
+  }
+
+  .badge {
+    @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium;
+  }
+
+  .link {
+    @apply font-medium text-brand-700 underline-offset-4 hover:underline dark:text-brand-400;
+  }
 }
