@@ -37,6 +37,7 @@ BODY = {
     "email": "attacker-friend@example.com",
     "role": "owner",
     "token": "x",
+    "size": 10,
 }
 
 
@@ -77,7 +78,13 @@ def two_businesses() -> dict[str, Any]:
     with tenancy.scope(business_id=a["id"]):
         a_invitation = Invitation.objects.filter(accepted_at__isnull=True).get().id
     a_member = call(a_client, "GET", f"/b/{a['id']}/members").json()["members"][1]["id"]
+    a_upload = call(a_client, "POST", f"/b/{a['id']}/uploads").json()["id"]
+    a_file = call(
+        a_client, "POST", f"/b/{a['id']}/uploads/{a_upload}/files", {"name": "a.csv", "size": 10}
+    ).json()["file"]["id"]
     return {
+        "a_upload": a_upload,
+        "a_file": a_file,
         "a": a,
         "b": b,
         "a_client": a_client,
@@ -93,6 +100,8 @@ def test_outsider_gets_404_on_every_workspace_endpoint(two_businesses: dict[str,
         "business_id": t["a"]["id"],
         "member_id": t["a_member"],
         "invitation_id": t["a_invitation"],
+        "upload_id": t["a_upload"],
+        "file_id": t["a_file"],
     }
     for path, method in _workspace_operations():
         response = call(t["b_client"], method, _fill(path, ids), BODY)
@@ -108,9 +117,11 @@ def test_own_business_cannot_reach_other_businesses_objects(
         "business_id": t["b"]["id"],
         "member_id": t["a_member"],
         "invitation_id": t["a_invitation"],
+        "upload_id": t["a_upload"],
+        "file_id": t["a_file"],
     }
     for path, method in _workspace_operations():
-        if "{member_id}" not in path and "{invitation_id}" not in path:
+        if not any(f"{{{k}}}" in path for k in ("member_id", "invitation_id", "upload_id")):
             continue
         response = call(t["b_client"], method, _fill(path, ids), BODY)
         assert response.status_code == 404, f"{method} {path}: {response.status_code}"
@@ -129,6 +140,9 @@ def test_other_business_data_is_unchanged_and_unlisted(two_businesses: dict[str,
     assert [b["name"] for b in call(t["b_client"], "GET", "/businesses").json()] == ["Bravo"]
     b_audit = call(t["b_client"], "GET", f"/b/{t['b']['id']}/audit").json()
     assert [e["action"] for e in b_audit] == ["business.created"]
+    a_uploads = call(t["a_client"], "GET", f"/b/{t['a']['id']}/uploads").json()["uploads"]
+    assert [len(u["files"]) for u in a_uploads] == [1]
+    assert call(t["b_client"], "GET", f"/b/{t['b']['id']}/uploads").json()["uploads"] == []
 
 
 def test_random_business_id_is_404() -> None:

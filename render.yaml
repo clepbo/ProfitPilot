@@ -59,6 +59,13 @@ services:
         sync: false
       - key: STORAGE_SECRET_ACCESS_KEY
         sync: false
+      # No worker on the free plan: file inspection runs in a background
+      # thread of the API. Switch to celery when the worker below is enabled.
+      - key: JOB_RUNNER
+        value: thread
+      # Who gets "storage nearly full" alerts (comma-separated emails).
+      - key: OPS_ALERT_EMAILS
+        sync: false
 
   # Background workers have no free plan on Render (Starter is about $7 a
   # month). Uncomment when you are ready to run uploads processing in staging.

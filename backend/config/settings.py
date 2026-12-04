@@ -256,6 +256,42 @@ STORAGE_ACCESS_KEY_ID = env.str("STORAGE_ACCESS_KEY_ID", default="minioadmin")
 STORAGE_SECRET_ACCESS_KEY = env.str("STORAGE_SECRET_ACCESS_KEY", default="minioadmin")
 if IS_PRODUCTION and STORAGE_SECRET_ACCESS_KEY == "minioadmin":  # noqa: S105
     raise ImproperlyConfigured("Set real STORAGE_* credentials in production")
+# Browsers upload files straight to storage with short-lived signed URLs, so
+# the bucket needs a CORS rule for the site's origin (docs/DEPLOYMENT.md).
+# Set this when the browser must reach storage at a different address than
+# the API does (e.g. the API uses a Docker hostname). Defaults to the endpoint.
+STORAGE_PUBLIC_ENDPOINT_URL = env.str("STORAGE_PUBLIC_ENDPOINT_URL", default="") or (
+    STORAGE_ENDPOINT_URL
+)
+
+# --- Uploads and storage limits (M3) ----------------------------------------
+# Every limit is checked on the server. See core/uploads/limits.py.
+
+UPLOAD_MAX_FILE_MB = env.int("UPLOAD_MAX_FILE_MB", default=50)
+UPLOAD_MAX_FILES_PER_UPLOAD = env.int("UPLOAD_MAX_FILES_PER_UPLOAD", default=20)
+UPLOAD_MAX_ROWS_PER_SHEET = env.int("UPLOAD_MAX_ROWS_PER_SHEET", default=500_000)
+UPLOAD_MAX_COLUMNS = env.int("UPLOAD_MAX_COLUMNS", default=200)
+UPLOAD_MAX_SHEETS = env.int("UPLOAD_MAX_SHEETS", default=50)
+# An .xlsx is a zip of XML files. Refuse workbooks that expand beyond this
+# (zip bombs, and files too big for the server's memory to inspect).
+UPLOAD_MAX_UNCOMPRESSED_MB = env.int("UPLOAD_MAX_UNCOMPRESSED_MB", default=400)
+# Storage the app lets each business use, and all businesses together.
+# Cloudflare R2's free tier is 10 GB a month, so the total stays below it.
+STORAGE_BUSINESS_QUOTA_MB = env.int("STORAGE_BUSINESS_QUOTA_MB", default=1024)
+STORAGE_TOTAL_QUOTA_MB = env.int("STORAGE_TOTAL_QUOTA_MB", default=9 * 1024)
+# Warn the operators by email (and in the logs) when total usage passes this
+# share of STORAGE_TOTAL_QUOTA_MB. At most once a day.
+STORAGE_ALERT_PERCENT = env.int("STORAGE_ALERT_PERCENT", default=80)
+# Who gets operational alerts such as "storage nearly full". Comma-separated.
+OPS_ALERT_EMAILS: list[str] = env.list("OPS_ALERT_EMAILS", default=[])
+# How background jobs run: "celery" queues them for the worker; "thread" runs
+# them in a background thread of the web process, for hosts without a worker
+# (Render's free plan). Jobs lost to a restart can be started again from the UI.
+JOB_RUNNER = env.str("JOB_RUNNER", default="celery")
+if JOB_RUNNER not in {"celery", "thread"}:
+    raise ImproperlyConfigured("JOB_RUNNER must be 'celery' or 'thread'")
+# Files whose upload was started but never finished are deleted after this.
+UPLOAD_PENDING_TTL_HOURS = env.int("UPLOAD_PENDING_TTL_HOURS", default=24)
 
 # --- Redis / Celery / cache -------------------------------------------------
 
