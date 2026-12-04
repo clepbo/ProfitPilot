@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { auth } from "@/lib/api";
+import { PasswordField } from "./PasswordField";
 import { Field, Notice, PASSWORD_HINT, SubmitButton } from "./ui";
 
 export function SignupForm() {
@@ -46,13 +47,12 @@ export function SignupForm() {
         required
         maxLength={254}
       />
-      <Field
+      <PasswordField
         label="Password"
         name="password"
-        type="password"
         autoComplete="new-password"
         required
-        minLength={12}
+        minLength={8}
         maxLength={256}
         hint={PASSWORD_HINT}
       />
