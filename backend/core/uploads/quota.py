@@ -73,7 +73,7 @@ def reserve(size: int) -> None:
         row = cursor.fetchone()
     if row is None:
         logger.error("storage.full total_limit_mb=%s", settings.STORAGE_TOTAL_QUOTA_MB)
-        _alert(total_bytes_used(), key=FULL_CACHE_KEY, every_seconds=60 * 60)
+        _alert(total_bytes_used(), throttle=(FULL_CACHE_KEY, 60 * 60))
         raise QuotaExceeded(
             "ProfitPilot's file storage is full right now. We've been alerted; please try "
             "again later."
@@ -97,7 +97,7 @@ def maybe_alert(used: int) -> None:
         _alert(used)
 
 
-def _alert(used: int, *, key: str = ALERT_CACHE_KEY, every_seconds: int = 24 * 60 * 60) -> None:
+def _alert(used: int, *, throttle: tuple[str, int] = (ALERT_CACHE_KEY, 24 * 60 * 60)) -> None:
     percent = round(used * 100 / max(total_limit(), 1))
     logger.error(
         "storage.nearly_full used_mb=%s limit_mb=%s percent=%s",
@@ -106,7 +106,8 @@ def _alert(used: int, *, key: str = ALERT_CACHE_KEY, every_seconds: int = 24 * 6
         percent,
     )
     # cache.add is atomic: only one process sends the email for each period.
-    if not cache.add(key, timezone.now().isoformat(), every_seconds):
+    cache_name, period = throttle
+    if not cache.add(cache_name, timezone.now().isoformat(), period):
         return
     from core.accounts.emails import deliver
 
