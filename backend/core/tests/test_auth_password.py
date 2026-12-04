@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import timedelta
 from unittest import mock
 
@@ -106,6 +107,10 @@ def test_reset_rate_limited_per_email(client: Client) -> None:
 # --- Breached passwords ------------------------------------------------------------
 
 
+def _sha1(value: str) -> str:
+    return hashlib.sha1(value.encode(), usedforsecurity=False).hexdigest().upper()
+
+
 class _FakeResponse:
     def __init__(self, body: str) -> None:
         self._body = body.encode()
@@ -121,19 +126,19 @@ class _FakeResponse:
 
 
 def test_breach_count_sends_only_hash_prefix() -> None:
-    # SHA-1("password") = 5BAA6 1E4C9B93F3F0682250B6CF8331B7EE68FD8
-    body = "1E4C9B93F3F0682250B6CF8331B7EE68FD8:9545824\r\n0000000000000000000000000000000000A:0"
+    digest = _sha1("example-password")
+    body = f"{digest[5:]}:42\r\n{'0' * 34}A:0"
     with mock.patch("urllib.request.urlopen", return_value=_FakeResponse(body)) as urlopen:
-        assert breach_count("password") == 9545824
+        assert breach_count("example-password") == 42
     request = urlopen.call_args.args[0]
-    assert request.full_url == "https://api.pwnedpasswords.com/range/5BAA6"
+    assert request.full_url == f"https://api.pwnedpasswords.com/range/{digest[:5]}"
     assert request.get_header("Add-padding") == "true"
 
 
 def test_padding_entries_are_not_matches() -> None:
-    body = "1E4C9B93F3F0682250B6CF8331B7EE68FD8:0"
+    body = f"{_sha1('example-password')[5:]}:0"
     with mock.patch("urllib.request.urlopen", return_value=_FakeResponse(body)):
-        assert breach_count("password") == 0
+        assert breach_count("example-password") == 0
 
 
 def test_validator_rejects_breached_password(settings: object) -> None:
