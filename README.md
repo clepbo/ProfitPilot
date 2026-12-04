@@ -10,7 +10,8 @@ Requirements: Docker. For running tests outside Docker: [uv](https://docs.astral
 docker compose up --build
 ```
 
-- Web: http://localhost:3000 (system status at `/status`)
+- Web: http://localhost:3000 (sign up at `/signup`, system status at `/status`)
+- Emails (sign-up confirmation, password reset) are printed in the `api` container's log locally: `docker compose logs api`.
 - API: http://localhost:8000/api/health, interactive docs at http://localhost:8000/api/docs
 
 ```sh

@@ -27,8 +27,20 @@ services:
         value: production
       - key: DJANGO_SECRET_KEY
         sync: false
+      # The staging web app; not a secret. Sign-in POSTs are refused without it.
       - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        value: https://profitpilot-git-staging-profit-pilot6.vercel.app
+      # Where links in emails (confirm address, reset password) point.
+      - key: FRONTEND_URL
+        value: https://profitpilot-git-staging-profit-pilot6.vercel.app
+      - key: EMAIL_URL
         sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
+      - key: EMAIL_DELIVERY
+        value: inline
+      - key: EMAIL_HOURLY_LIMIT
+        value: "100"
       - key: DATABASE_URL
         sync: false
       - key: DATABASE_MIGRATE_URL

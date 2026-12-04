@@ -51,7 +51,13 @@ if render_host := env.str("RENDER_EXTERNAL_HOSTNAME", default=""):
 if IS_PRODUCTION and not ALLOWED_HOSTS:
     raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS is required in production")
 
-CSRF_TRUSTED_ORIGINS: list[str] = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=[])
+# The browser talks to the Next.js site, which proxies /api/* here, so the
+# request's Origin is the site's URL, not this API's host. List every site
+# URL that may call the API (production, the staging branch URL).
+CSRF_TRUSTED_ORIGINS: list[str] = env.list(
+    "DJANGO_CSRF_TRUSTED_ORIGINS",
+    default=[] if IS_PRODUCTION else ["http://localhost:3000", "http://127.0.0.1:3000"],
+)
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -75,6 +81,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "core.middleware.no_store_api_responses",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -122,6 +129,19 @@ if IS_PRODUCTION:
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Auth -------------------------------------------------------------------
+# Accounts live in the platform layer (core). Email is the login name.
+
+AUTH_USER_MODEL = "core.User"
+
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    # Kept so hashes made by older hashers still verify; they are upgraded
+    # to Argon2 on the user's next successful login.
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+]
+if DJANGO_ENV == "test":
+    # Fast hashing keeps the test suite quick; never used outside tests.
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -131,7 +151,67 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+    # Rejects passwords found in known data breaches (Have I Been Pwned,
+    # k-anonymity: only the first 5 characters of the SHA-1 hash leave the
+    # server). Disabled in tests, which must not call the internet.
+    {"NAME": "core.accounts.passwords.BreachedPasswordValidator"},
 ]
+PWNED_PASSWORDS_ENABLED = env.bool("PWNED_PASSWORDS_ENABLED", default=DJANGO_ENV != "test")
+
+# Where links in emails point (the Next.js site). Never derived from the
+# request's Host header, which an attacker controls.
+FRONTEND_URL = env.str("FRONTEND_URL", default="http://localhost:3000").rstrip("/")
+if IS_PRODUCTION and not FRONTEND_URL.startswith("https://"):
+    raise ImproperlyConfigured("FRONTEND_URL must be an https:// URL in production")
+
+# Lifetimes of the single-use links sent by email.
+EMAIL_VERIFICATION_TTL_HOURS = 24
+PASSWORD_RESET_TTL_MINUTES = 30
+EMAIL_CHANGE_TTL_HOURS = 1
+
+# Sessions: server-side (database), so logout really ends them. Changing the
+# password invalidates every other session of that user.
+SESSION_ENGINE = "django.contrib.sessions.backends.db"
+SESSION_COOKIE_AGE = 60 * 60 * 24 * 7  # one week
+SESSION_EXPIRE_AT_BROWSER_CLOSE = False
+
+# Rate limits and temporary lockouts (core/accounts/ratelimit.py).
+LOGIN_FAILURES_BEFORE_LOCKOUT = 5
+LOGIN_LOCKOUT_SECONDS = 15 * 60
+# How many reverse proxies in front of the API append to X-Forwarded-For.
+# 0 = use the TCP peer address. Set it only to the exact number of proxies
+# you control, otherwise clients can forge their IP. See docs/DEPLOYMENT.md.
+TRUSTED_PROXY_HOPS = env.int("TRUSTED_PROXY_HOPS", default=0)
+
+# --- Email ------------------------------------------------------------------
+# EMAIL_URL selects the transport, e.g. smtp+tls://user:password@smtp.example.com:587
+# (any SMTP provider such as Resend or Brevo). Development prints emails to
+# the console; tests keep them in memory.
+
+if DJANGO_ENV == "test":
+    EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+else:
+    _email = env.email_url("EMAIL_URL", default="consolemail://")
+    if IS_PRODUCTION and _email["EMAIL_BACKEND"].endswith("console.EmailBackend"):
+        raise ImproperlyConfigured("EMAIL_URL is required in production")
+    EMAIL_BACKEND = _email["EMAIL_BACKEND"]
+    EMAIL_HOST = _email.get("EMAIL_HOST", "")
+    EMAIL_PORT = _email.get("EMAIL_PORT") or 25
+    EMAIL_HOST_USER = _email.get("EMAIL_HOST_USER", "")
+    EMAIL_HOST_PASSWORD = _email.get("EMAIL_HOST_PASSWORD", "")
+    EMAIL_USE_TLS = bool(_email.get("EMAIL_USE_TLS", False))
+    EMAIL_USE_SSL = bool(_email.get("EMAIL_USE_SSL", False))
+EMAIL_TIMEOUT = 10
+DEFAULT_FROM_EMAIL = env.str("DEFAULT_FROM_EMAIL", default="ProfitPilot <no-reply@localhost>")
+SERVER_EMAIL = DEFAULT_FROM_EMAIL
+# "inline" sends during the request; "celery" hands sending to the worker.
+# Use "celery" once a worker runs in the environment.
+EMAIL_DELIVERY = env.str("EMAIL_DELIVERY", default="inline")
+if EMAIL_DELIVERY not in {"inline", "celery"}:
+    raise ImproperlyConfigured("EMAIL_DELIVERY must be 'inline' or 'celery'")
+# Hard cap on emails sent per hour across the whole app, so a script hammering
+# sign-up or reset cannot drain the provider's free quota.
+EMAIL_HOURLY_LIMIT = env.int("EMAIL_HOURLY_LIMIT", default=100)
 
 # --- Internationalisation ---------------------------------------------------
 
@@ -165,9 +245,24 @@ STORAGE_SECRET_ACCESS_KEY = env.str("STORAGE_SECRET_ACCESS_KEY", default="minioa
 if IS_PRODUCTION and STORAGE_SECRET_ACCESS_KEY == "minioadmin":  # noqa: S105
     raise ImproperlyConfigured("Set real STORAGE_* credentials in production")
 
-# --- Redis / Celery ---------------------------------------------------------
+# --- Redis / Celery / cache -------------------------------------------------
 
 REDIS_URL = env.str("REDIS_URL", default="redis://localhost:6379/0")
+
+# The cache holds rate-limit counters and lockouts, so it must be shared by
+# every API process: Redis everywhere except tests.
+CACHES = {
+    "default": (
+        {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+        if DJANGO_ENV == "test"
+        else {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+            "KEY_PREFIX": "pp",
+            "TIMEOUT": 300,
+        }
+    )
+}
 CELERY_BROKER_URL = REDIS_URL
 CELERY_RESULT_BACKEND = None  # job state lives in Postgres (Job rows), not Redis
 CELERY_TASK_ALWAYS_EAGER = env.bool("CELERY_TASK_ALWAYS_EAGER", default=DJANGO_ENV == "test")
@@ -188,6 +283,9 @@ API_DOCS_ENABLED = env.bool("API_DOCS_ENABLED", default=not IS_PRODUCTION)
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SAMESITE = "Lax"
+# The browser fetches the CSRF token from /api/auth/csrf, so the cookie
+# itself never needs to be readable by JavaScript.
+CSRF_COOKIE_HTTPONLY = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
@@ -200,6 +298,10 @@ if IS_PRODUCTION:
     SECURE_REDIRECT_EXEMPT = [r"^api/health(/ready)?$"]
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    # __Host- cookies are only accepted over HTTPS, for the exact host, on
+    # path /: a sibling subdomain cannot set or overwrite them.
+    SESSION_COOKIE_NAME = "__Host-sessionid"
+    CSRF_COOKIE_NAME = "__Host-csrftoken"
     SECURE_HSTS_SECONDS = 60 * 60 * 24 * 365
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     # Preloading is hard to undo, so opt in only once the final domain is settled.
@@ -216,4 +318,7 @@ LOGGING = {
     },
     "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
     "root": {"handlers": ["console"], "level": env.str("LOG_LEVEL", default="INFO")},
+    # Security events (logins, failures, lockouts, password and email changes).
+    # Never contains passwords, tokens or email addresses.
+    "loggers": {"profitpilot.security": {"level": "INFO"}},
 }

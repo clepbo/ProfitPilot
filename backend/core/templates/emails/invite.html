@@ -1,0 +1,6 @@
+{% extends "emails/_base.html" %}
+{% block content %}
+<p>{{ inviter_name }} invited you to join {{ business_name }} on {{ product_name }}.</p>
+<p style="margin:24px 0"><a href="{{ link }}" style="background:#0f172a;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block">Accept invitation</a></p>
+<p>This invitation expires in {{ ttl_days }} days. If you weren't expecting it, ignore this email.</p>
+{% endblock %}

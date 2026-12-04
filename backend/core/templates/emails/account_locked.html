@@ -1,0 +1,7 @@
+{% extends "emails/_base.html" %}
+{% block content %}
+<p>We paused sign-in to your {{ product_name }} account for {{ minutes }} minutes after several wrong passwords.</p>
+<p>If this was you, wait and try again, or reset your password.</p>
+<p style="margin:24px 0"><a href="{{ link }}" style="background:#0f172a;color:#ffffff;padding:12px 20px;border-radius:6px;text-decoration:none;display:inline-block">Reset password</a></p>
+<p>If it wasn't you, someone may be guessing your password. Resetting it is a good idea.</p>
+{% endblock %}

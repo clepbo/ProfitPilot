@@ -64,6 +64,20 @@ Audit: an append-only `AuditEvent(business_id, user_id, action, target, at)` for
 
 ---
 
+### Accounts and sign-in (M1)
+
+Code: `backend/core/accounts/`, model `core.User` (email is the login; UUID ids).
+
+- **Sessions, not tokens.** Django's server-side sessions in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` and `__Host-` prefixed in production), one week long, and API responses are marked `Cache-Control: no-store`. Logout deletes the session row, so a copied cookie stops working. A password change or reset signs out every other session.
+- **CSRF.** The browser gets a token from `GET /api/auth/csrf` and sends it as `X-CSRFToken` on every POST, including anonymous ones (login, register, reset). The Origin must be in `DJANGO_CSRF_TRUSTED_ORIGINS`.
+- **Email verification.** New accounts can sign in but must verify before using a workspace (`verified_user` auth class in `core/accounts/security.py`; every workspace endpoint uses it).
+- **Email links** (verification, reset, email change) are single-use, expire (24 h, 30 min, 1 h), are stored only as SHA-256 hashes, travel in the URL fragment (`#token=`, never sent to a server or logged), and are replaced when a newer one is sent. A password change or reset cancels pending email changes. Verification needs a button click, so link scanners can't use them up.
+- **No account enumeration.** Register and reset answer the same for known and unknown emails; failed sign-ins share one message; lockouts apply to unknown emails too.
+- **Passwords.** Argon2 hashing; at least 12 characters; common, numeric, too-similar and breached passwords (Have I Been Pwned range API, k-anonymity, fails open if the service is down) are refused.
+- **Rate limits** in Redis: per IP and per account for login, sign-up, reset and resend. Five wrong passwords lock that email for 15 minutes and email the owner. A global hourly cap (`EMAIL_HOURLY_LIMIT`) protects the email provider's quota.
+- **Account settings.** Change password, change email (confirmed from the new address; the old one is told), and request deletion. All need the current password. Deletion requests are recorded on the user and processed by platform staff (M8).
+- **Security log.** Logger `profitpilot.security` records sign-ins, failures, lockouts and account changes with user id and IP, never passwords, tokens or emails. Business-scoped `AuditEvent` rows arrive with workspaces (M2).
+
 ## 3. How industry modules plug in
 
 The platform (Layer A) knows nothing about restaurants. A module (Layer B) is a Python package that registers one object implementing a fixed contract:

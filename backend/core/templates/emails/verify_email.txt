@@ -1,0 +1,8 @@
+{% autoescape off %}
+Hi {{ name|default:"there" }},
+
+Confirm your email address to start using {{ product_name }}:
+{{ link }}
+
+This link works once and expires in {{ ttl_hours }} hours. If you didn't sign up, ignore this email.
+{% endautoescape %}

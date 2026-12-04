@@ -1,0 +1,5 @@
+{% autoescape off %}
+We received your request to delete your {{ product_name }} account.
+
+Our team will process it within 30 days and confirm by email. If you didn't ask for this, contact us right away.
+{% endautoescape %}

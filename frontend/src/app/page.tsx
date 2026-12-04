@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 export default function Home() {
   return (
     <main className="mx-auto flex min-h-screen max-w-2xl flex-col justify-center gap-6 px-6">
@@ -5,12 +7,23 @@ export default function Home() {
       <p className="text-lg opacity-80">
         Upload your operational data and get clear, trustworthy profit insight.
       </p>
-      <p className="text-sm opacity-60">
-        This is the project foundation. Sign-in and workspaces arrive in the next milestone.
-      </p>
-      <a className="text-sm underline" href="/status">
+      <div className="flex gap-3">
+        <Link
+          href="/signup"
+          className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white dark:bg-slate-100 dark:text-slate-900"
+        >
+          Create account
+        </Link>
+        <Link
+          href="/login"
+          className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium dark:border-slate-700"
+        >
+          Sign in
+        </Link>
+      </div>
+      <Link className="text-sm underline opacity-70" href="/status">
         System status
-      </a>
+      </Link>
     </main>
   );
 }

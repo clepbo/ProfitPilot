@@ -19,19 +19,22 @@ PROD_ENV = {
     "STORAGE_BUCKET": "bucket",
     "STORAGE_ACCESS_KEY_ID": "id",
     "STORAGE_SECRET_ACCESS_KEY": "real-secret",
+    "FRONTEND_URL": "https://app.example.com",
+    "EMAIL_URL": "smtp+tls://user:pw@smtp.example.com:587",
 }
 
 SCRIPT = (
     "import django, json; from django.conf import settings as s; django.setup();"
     "print(json.dumps({'debug': s.DEBUG, 'ssl': s.SECURE_SSL_REDIRECT,"
     " 'hsts': s.SECURE_HSTS_SECONDS, 'cookie': s.SESSION_COOKIE_SECURE,"
-    " 'docs': s.API_DOCS_ENABLED,"
+    " 'docs': s.API_DOCS_ENABLED, 'session': s.SESSION_COOKIE_NAME,"
     " 'sslmode': s.DATABASES['default']['OPTIONS'].get('sslmode')}))"
 )
 
 
 def _load(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    clean = {k: v for k, v in os.environ.items() if not k.startswith(("DJANGO_", "DATABASE_"))}
+    prefixes = ("DJANGO_", "DATABASE_", "EMAIL_", "FRONTEND_")
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(prefixes)}
     return subprocess.run(  # noqa: S603
         [sys.executable, "-c", SCRIPT],
         cwd=BACKEND,
@@ -47,7 +50,7 @@ def test_production_settings_are_hardened() -> None:
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == (
         '{"debug": false, "ssl": true, "hsts": 31536000, "cookie": true,'
-        ' "docs": false, "sslmode": "require"}'
+        ' "docs": false, "session": "__Host-sessionid", "sslmode": "require"}'
     )
 
 
@@ -58,6 +61,8 @@ def test_production_settings_are_hardened() -> None:
         ({"DJANGO_SECRET_KEY": "short"}, "at least 50"),
         ({"DJANGO_ALLOWED_HOSTS": ""}, "DJANGO_ALLOWED_HOSTS"),
         ({"STORAGE_SECRET_ACCESS_KEY": "minioadmin"}, "STORAGE_"),
+        ({"EMAIL_URL": ""}, "EMAIL_URL"),
+        ({"FRONTEND_URL": "http://app.example.com"}, "FRONTEND_URL"),
     ],
 )
 def test_production_refuses_unsafe_config(override: dict[str, str], message: str) -> None:
