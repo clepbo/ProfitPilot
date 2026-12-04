@@ -1,0 +1,103 @@
+# Local development stack. Start everything with:  docker compose up --build
+#   Web      http://localhost:3000
+#   API      http://localhost:8000/api/health  (docs at /api/docs)
+#   Storage  S3-compatible SeaweedFS on http://localhost:8333
+# Credentials below are for local use only; hosted environments read real
+# secrets from the host's secret store (see docs/DEPLOYMENT.md).
+
+x-backend: &backend
+  build: ./backend
+  env_file:
+    - path: .env
+      required: false
+  environment: &backend-env
+    DJANGO_ENV: development
+    DJANGO_DEBUG: "true"
+    DATABASE_URL: postgres://profitpilot_app:profitpilot_app@db:5432/profitpilot
+    DATABASE_MIGRATE_URL: postgres://profitpilot:profitpilot@db:5432/profitpilot
+    REDIS_URL: redis://redis:6379/0
+    STORAGE_ENDPOINT_URL: http://storage:8333
+    STORAGE_REGION: us-east-1
+    STORAGE_BUCKET: profitpilot-local
+    STORAGE_ACCESS_KEY_ID: localdev
+    STORAGE_SECRET_ACCESS_KEY: localdev-secret
+  volumes:
+    - ./backend:/app
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    storage:
+      condition: service_started
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: profitpilot
+      POSTGRES_USER: profitpilot
+      POSTGRES_PASSWORD: profitpilot
+      APP_DB_PASSWORD: profitpilot_app
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres:/docker-entrypoint-initdb.d:ro
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U profitpilot -d profitpilot"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  storage:
+    image: chrislusf/seaweedfs:3.97
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - storagedata:/data
+      - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    ports: ["127.0.0.1:8333:8333"]
+
+  api:
+    <<: *backend
+    command: >
+      sh -c "DATABASE_URL=$$DATABASE_MIGRATE_URL python manage.py migrate --noinput &&
+             python manage.py ensure_dev_bucket &&
+             python manage.py runserver 0.0.0.0:8000"
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 5s
+      retries: 30
+
+  worker:
+    <<: *backend
+    command: celery -A config worker --loglevel=info --concurrency=2
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./frontend
+      target: dev
+    environment:
+      BACKEND_URL: http://api:8000
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  storagedata:

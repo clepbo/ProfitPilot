@@ -1,0 +1,70 @@
+# Render Blueprint: staging API, Celery worker and Redis-compatible Key Value.
+# Apply it from the Render dashboard: New > Blueprint > pick this repo.
+# Values marked `sync: false` are asked for once in the dashboard and stored
+# in Render's secret store; they are never committed. See docs/DEPLOYMENT.md.
+# Deploys happen on every merge to main, after GitHub checks pass.
+
+services:
+  - type: web
+    name: profitpilot-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    # Free instances have no pre-deploy step, so migrations and the RLS role
+    # check run at start-up. Move bin/predeploy.sh to preDeployCommand on a
+    # paid plan.
+    dockerCommand: >-
+      sh -c "./bin/predeploy.sh && exec gunicorn config.wsgi:application
+      --bind 0.0.0.0:$PORT --workers 2 --timeout 60 --access-logfile -"
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    envVars: &backend-env
+      - key: DJANGO_ENV
+        value: production
+      - key: DJANGO_SECRET_KEY
+        sync: false
+      - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_MIGRATE_URL
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: profitpilot-redis
+          property: connectionString
+      - key: STORAGE_ENDPOINT_URL
+        sync: false
+      - key: STORAGE_REGION
+        value: auto
+      - key: STORAGE_BUCKET
+        sync: false
+      - key: STORAGE_ACCESS_KEY_ID
+        sync: false
+      - key: STORAGE_SECRET_ACCESS_KEY
+        sync: false
+
+  # Background workers have no free plan on Render (Starter is about $7 a
+  # month). Uncomment when you are ready to run uploads processing in staging.
+  # - type: worker
+  #   name: profitpilot-worker
+  #   runtime: docker
+  #   plan: starter
+  #   region: frankfurt
+  #   rootDir: backend
+  #   dockerfilePath: ./Dockerfile
+  #   dockerCommand: celery -A config worker --loglevel=info --concurrency=2
+  #   autoDeployTrigger: checksPass
+  #   envVars: *backend-env
+
+  - type: keyvalue
+    name: profitpilot-redis
+    plan: free
+    region: frankfurt
+    # Queues must not silently drop jobs when memory is full.
+    maxmemoryPolicy: noeviction
+    # Reachable only from services inside this Render account.
+    ipAllowList: []
