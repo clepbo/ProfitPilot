@@ -93,7 +93,7 @@ Every deploy runs `manage.py check_db_role` and fails on purpose if `DATABASE_UR
 
 **Done on 2026-12-04:** project `profitpilot` in the ProfitPilot team, linked to this repo, root directory `frontend`, Next.js, Node 22. Production branch is `main`; the `staging` branch gets the stable URL in the table above.
 
-Still to do once the Render API exists: **Settings → Environment Variables → `BACKEND_URL`** = the Render staging API URL (e.g. `https://profitpilot-api-staging.onrender.com`), environment **Preview**, branch **staging**. Then redeploy `staging` and open `/status`: it should say *All systems running*.
+**Done on 2026-12-04:** `BACKEND_URL` = `https://profitpilot-api-staging-ryo9.onrender.com` (environment **Preview**, branch **staging**). Without it the site proxies `/api/*` to localhost and sign-up shows "We couldn't reach ProfitPilot". `BACKEND_URL` is read at build time, so redeploy `staging` after changing it, then open `/status`: it should say *All systems running*.
 
 ## 6. Email (sign-up, password reset, invites)
 
