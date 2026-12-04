@@ -95,3 +95,166 @@ class EmailToken(models.Model):
 
     def __str__(self) -> str:
         return f"{self.purpose} for {self.user_id}"
+
+
+# --- Business workspaces (M2) ----------------------------------------------------
+#
+# A Business is the tenant. Every tenant-owned row carries `business_id` and
+# is protected twice: TenantManager filters by the active business in code,
+# and a Postgres row-level security policy filters again in the database (see
+# core/rls.py and the 0002 migration). The app's DB role cannot bypass RLS, so
+# a query that forgets the filter returns nothing rather than another
+# business's data.
+
+
+class Role(models.TextChoices):
+    """Business roles from the PRD (section 3, user roles). Platform
+    administrators are `User.is_staff`, not a business role."""
+
+    OWNER = "owner", "Owner"
+    MANAGER = "manager", "Manager"
+    ANALYST = "analyst", "Analyst"
+    VIEWER = "viewer", "Viewer"
+
+
+_now = timezone.now  # Business has a field named `timezone`
+
+
+class Business(models.Model):
+    """A workspace. Its own row is protected by RLS too: a user sees only
+    businesses they belong to or are invited to."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=120)
+    # ISO 4217 code, e.g. NGN, GBP, USD. Reports format money with it.
+    currency = models.CharField(max_length=3)
+    # IANA name, e.g. Africa/Lagos. Dates in uploads are read in this zone.
+    timezone = models.CharField(max_length=64)
+    created_at = models.DateTimeField(default=_now)
+    # Plain id rather than a foreign key: the row must survive the creator
+    # leaving or deleting their account.
+    created_by_id = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        verbose_name_plural = "businesses"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class TenantContextMissing(RuntimeError):
+    """A tenant table was queried with no active business. This is a bug:
+    the query would have been unscoped."""
+
+
+class TenantManager(models.Manager[Any]):
+    """Default manager of tenant models. Refuses to build a query unless a
+    business is active (core.workspaces.tenancy), then filters by it."""
+
+    def get_queryset(self) -> models.QuerySet[Any]:
+        from core.workspaces.tenancy import current_business_id
+
+        business_id = current_business_id()
+        if business_id is None:
+            raise TenantContextMissing(
+                f"{self.model.__name__} queried without an active business. "
+                "Run the query inside tenancy.business_scope()."
+            )
+        return super().get_queryset().filter(business_id=business_id)
+
+
+class TenantModel(models.Model):
+    """Base class for every table that belongs to one business. A test
+    (core/tests/test_rls.py) fails if a subclass's table has no RLS policy."""
+
+    business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name="+")
+
+    objects = TenantManager()
+    # Unscoped manager for the few places that must cross businesses on
+    # purpose (the switcher, accepting an invitation). RLS still applies.
+    unscoped = models.Manager()  # noqa: DJ012 - a manager, not a field
+
+    class Meta:
+        abstract = True
+        base_manager_name = "unscoped"
+
+
+class Membership(TenantModel):
+    """A user's role in one business."""
+
+    id = models.BigAutoField(primary_key=True)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="memberships")
+    role = models.CharField(max_length=16, choices=Role.choices)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantModel.Meta):
+        constraints: ClassVar = [
+            models.UniqueConstraint(fields=["business", "user"], name="core_membership_unique"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} is {self.role} of {self.business_id}"
+
+
+class Invitation(TenantModel):
+    """An invitation to join a business. Only a hash of the link's token is
+    stored. It can be accepted only by a signed-in, verified user whose email
+    is the invited address, so a forwarded link is useless to anyone else."""
+
+    id = models.BigAutoField(primary_key=True)
+    email = models.EmailField(max_length=254)
+    role = models.CharField(max_length=16, choices=Role.choices)
+    token_hash = models.CharField(max_length=64, unique=True)
+    invited_by_id = models.UUIDField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta(TenantModel.Meta):
+        constraints: ClassVar = [
+            # At most one open invitation per address per business.
+            models.UniqueConstraint(
+                "business",
+                Lower("email"),
+                condition=models.Q(accepted_at__isnull=True, revoked_at__isnull=True),
+                name="core_invitation_one_open_per_email",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"invitation to {self.business_id} ({self.role})"
+
+    @property
+    def is_open(self) -> bool:
+        return (
+            self.accepted_at is None
+            and self.revoked_at is None
+            and self.expires_at > timezone.now()
+        )
+
+
+class AuditEvent(models.Model):
+    """Append-only record of important activity. The database refuses
+    UPDATE and DELETE for the app role (no RLS policy allows them).
+
+    `business` is empty for account-level events such as sign-ins."""
+
+    id = models.BigAutoField(primary_key=True)
+    business = models.ForeignKey(
+        Business, null=True, blank=True, on_delete=models.DO_NOTHING, related_name="+"
+    )
+    actor_id = models.UUIDField(null=True, blank=True)
+    action = models.CharField(max_length=64)
+    # What the action was about, e.g. "membership:42" or "invitation:7".
+    target = models.CharField(max_length=128, blank=True)
+    # Small, non-sensitive details (role names, counts). Never emails,
+    # tokens or file contents.
+    data = models.JSONField(default=dict, blank=True)
+    at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        indexes: ClassVar = [models.Index(fields=["business", "-at"])]
+
+    def __str__(self) -> str:
+        return f"{self.action} at {self.at:%Y-%m-%d %H:%M}"

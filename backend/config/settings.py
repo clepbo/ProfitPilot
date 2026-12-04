@@ -168,6 +168,8 @@ if IS_PRODUCTION and not FRONTEND_URL.startswith("https://"):
 EMAIL_VERIFICATION_TTL_HOURS = 24
 PASSWORD_RESET_TTL_MINUTES = 30
 EMAIL_CHANGE_TTL_HOURS = 1
+# Invitations to join a business stop working after this many days.
+INVITATION_TTL_DAYS = 7
 
 # Sessions: server-side (database), so logout really ends them. Changing the
 # password invalidates every other session of that user.

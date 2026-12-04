@@ -38,6 +38,7 @@ from core.accounts.schemas import (
 )
 from core.accounts.security import enforce_csrf, signed_in, verified_user
 from core.models import User
+from core.workspaces import audit, tenancy
 
 router = Router(tags=["auth"])
 security_log = logging.getLogger("profitpilot.security")
@@ -220,6 +221,8 @@ def login_view(request: HttpRequest, payload: LoginIn) -> UserOut:
     # login() rotates the session key and the CSRF token (no session fixation).
     login(request, user)
     _log("login", request, user)
+    with tenancy.scope(user_id=user.pk):
+        audit.record(audit.Action.LOGIN, actor_id=user.pk)
     return _user_out(user)
 
 
@@ -229,6 +232,8 @@ def logout_view(request: HttpRequest) -> Status[None]:
     # Deletes the server-side session, so a copied cookie stops working.
     logout(request)
     _log("logout", request, user)
+    with tenancy.scope(user_id=user.pk):
+        audit.record(audit.Action.LOGOUT, actor_id=user.pk)
     return Status(204, None)
 
 
