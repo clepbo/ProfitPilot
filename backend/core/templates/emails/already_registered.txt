@@ -1,0 +1,8 @@
+{% autoescape off %}
+Someone tried to create a {{ product_name }} account with this email address, which already has an account.
+
+If it was you, sign in instead, or reset your password here:
+{{ link }}
+
+If it wasn't you, no action is needed. Your account is unchanged.
+{% endautoescape %}

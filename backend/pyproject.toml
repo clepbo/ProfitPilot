@@ -15,6 +15,7 @@ dependencies = [
   "whitenoise>=6.9",
   "pandas>=2.2",
   "openpyxl>=3.1",
+  "argon2-cffi>=23.1",
 ]
 
 [dependency-groups]
@@ -48,7 +49,7 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101", "S105", "S106"]
-"**/migrations/**" = ["RUF012"]
+"**/migrations/**" = ["RUF012", "E501"]
 
 [tool.mypy]
 python_version = "3.13"

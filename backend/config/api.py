@@ -1,8 +1,11 @@
 """Root API. Each platform area and industry module adds its own router here."""
 
 from django.conf import settings
+from django.http import HttpRequest, HttpResponse
 from ninja import NinjaAPI
 
+from core.accounts.api import router as accounts_router
+from core.accounts.ratelimit import RateLimited
 from core.api import router as core_router
 
 api = NinjaAPI(
@@ -12,3 +15,15 @@ api = NinjaAPI(
     docs_url="/docs" if settings.API_DOCS_ENABLED else None,
 )
 api.add_router("/", core_router)
+api.add_router("/auth", accounts_router)
+
+
+@api.exception_handler(RateLimited)
+def rate_limited(request: HttpRequest, exc: RateLimited) -> HttpResponse:
+    response = api.create_response(
+        request,
+        {"detail": "Too many attempts. Please wait a few minutes and try again."},
+        status=429,
+    )
+    response["Retry-After"] = str(exc.retry_after)
+    return response

@@ -1,0 +1,6 @@
+{% autoescape off %}
+Confirm that you want to use this address to sign in to {{ product_name }}:
+{{ link }}
+
+This link works once and expires in {{ ttl_hours }} hour(s). If you didn't ask for this, ignore this email.
+{% endautoescape %}

@@ -1,0 +1,5 @@
+{% autoescape off %}
+The sign-in email for your {{ product_name }} account was changed to {{ new_email }}.
+
+If this wasn't you, contact us right away.
+{% endautoescape %}
