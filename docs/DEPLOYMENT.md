@@ -11,7 +11,17 @@
 
 Secrets are typed into each host's own settings page. Never commit them and never paste them into chat or issues.
 
-Deploys: Render and Vercel deploy `main` automatically. Render waits until GitHub checks pass (`autoDeployTrigger: checksPass` in `render.yaml`). Vercel also builds a preview for every pull request.
+## Branches and environments
+
+| Branch | What it is | Web (Vercel) | API (Render) |
+|---|---|---|---|
+| `main` | Everything merged and green | Vercel "Production" target (not public yet) | none yet |
+| `staging` | The testing environment | `https://profitpilot-git-staging-profit-pilot6.vercel.app` | `profitpilot-api-staging` |
+| any PR | Work in progress | A preview URL per PR | none |
+
+To put the latest `main` on staging: open a pull request from `main` into `staging` and merge it, or fast-forward `staging` (`git push origin origin/main:staging`). Render deploys `staging` once GitHub checks pass (`autoDeployTrigger: checksPass`). Vercel deploys every push.
+
+Vercel deployments are behind Vercel Authentication (only signed-in members of the ProfitPilot team can open them) until a custom domain is added at launch.
 
 ---
 
@@ -48,20 +58,28 @@ Every deploy runs `manage.py check_db_role` and fails on purpose if `DATABASE_UR
 
 ## 3. Cloudflare R2 (files)
 
-1. **R2 → Create bucket** `profitpilot-staging` (no public access).
+0. **Turn R2 on:** Cloudflare dashboard → **R2 Object Storage** → enable it. It asks for a payment method even for the free tier.
+
+1. **R2 → Create bucket** `profitpilot-staging` (no public access, Standard storage class: Infrequent Access has no free tier).
 2. **R2 → Manage API tokens → Create API token**: *Object Read & Write*, limited to that bucket.
 3. Note the S3 endpoint `https://<account id>.r2.cloudflarestorage.com`, the access key ID and the secret.
+4. **Stay inside the free tier and get warned.** R2 has no hard spending cap, so set these:
+   - **Billing → Billable Usage → Set Budget Alert** at **$1**. Anything above $0 means the free tier was exceeded, so this emails you as soon as projected spend leaves the free tier.
+   - **R2 → `profitpilot-staging` → Settings → Object lifecycle rules**: delete objects after 30 days. Staging data is disposable and this keeps storage well under 10 GB.
+   - The app itself will refuse uploads once the bucket nears its storage budget (planned with the upload work in M3).
+
+   R2 free tier, per month: 10 GB-month storage, 1 million Class A operations (writes, lists), 10 million Class B operations (reads). Egress is free.
 
 ## 4. Render (API, Redis, worker)
 
-1. **New → Blueprint**, connect the GitHub repo, and pick `render.yaml`. It creates `profitpilot-api` and `profitpilot-redis`.
+1. **New → Blueprint**, connect the GitHub repo, and pick `render.yaml`. It creates `profitpilot-api-staging` and `profitpilot-redis-staging`, both deploying the `staging` branch.
 2. When asked, enter:
 
    | Variable | Value |
    |---|---|
    | `DJANGO_SECRET_KEY` | output of `python -c "import secrets; print(secrets.token_urlsafe(64))"` |
-   | `DJANGO_CSRF_TRUSTED_ORIGINS` | every site URL that calls the API, comma-separated: the Vercel production URL and the staging branch URL, e.g. `https://profitpilot.vercel.app,https://profitpilot-git-staging-<team>.vercel.app`. Sign-in fails with "Your session expired" if the site's URL is missing. |
-   | `FRONTEND_URL` | the site URL that links in emails should open, e.g. `https://profitpilot.vercel.app` |
+   | `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://profitpilot-git-staging-profit-pilot6.vercel.app` (every site URL whose pages call the API, comma-separated; sign-in fails with "Your session expired" if it is missing) |
+   | `FRONTEND_URL` | `https://profitpilot-git-staging-profit-pilot6.vercel.app` (where links in emails point) |
    | `EMAIL_URL` | SMTP connection string from step 6 |
    | `DEFAULT_FROM_EMAIL` | e.g. `ProfitPilot <no-reply@yourdomain.com>` (domain verified in step 6) |
    | `DATABASE_URL` | Neon `profitpilot_app` pooled string (step 2) |
@@ -71,13 +89,13 @@ Every deploy runs `manage.py check_db_role` and fails on purpose if `DATABASE_UR
    | `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` | R2 token (step 3.3) |
 
 3. After the first deploy, `https://<service>.onrender.com/api/health/ready` should return `"status": "ok"`.
-4. Worker: uncomment the `profitpilot-worker` block in `render.yaml` when upload processing (M3) needs it in staging. It costs about $7/month.
+4. Worker: uncomment the `profitpilot-worker-staging` block in `render.yaml` when upload processing (M3) needs it in staging. It costs about $7/month.
 
 ## 5. Vercel (web)
 
-1. **Add New → Project**, import the repo, set **Root Directory** to `frontend`.
-2. Environment variable `BACKEND_URL` = your Render API URL, e.g. `https://profitpilot-api.onrender.com`.
-3. Deploy, then open `/status` on the Vercel URL: it should say *All systems running*.
+**Done on 2026-12-04:** project `profitpilot` in the ProfitPilot team, linked to this repo, root directory `frontend`, Next.js, Node 22. Production branch is `main`; the `staging` branch gets the stable URL in the table above.
+
+Still to do once the Render API exists: **Settings → Environment Variables → `BACKEND_URL`** = the Render staging API URL (e.g. `https://profitpilot-api-staging.onrender.com`), environment **Preview**, branch **staging**. Then redeploy `staging` and open `/status`: it should say *All systems running*.
 
 ## 6. Email (sign-up, password reset, invites)
 
