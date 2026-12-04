@@ -31,7 +31,7 @@ export function PasswordField({
           aria-label={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
           aria-pressed={visible}
           aria-controls={id}
-          className="absolute inset-y-0 right-0 px-3 text-xs font-medium opacity-70 hover:opacity-100"
+          className="absolute top-1/2 right-2 -translate-y-1/2 rounded bg-slate-200 px-2 py-1 text-xs font-medium text-slate-800 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-100 dark:hover:bg-slate-600"
         >
           {visible ? "Hide" : "Show"}
         </button>

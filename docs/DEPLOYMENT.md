@@ -101,7 +101,7 @@ The API refuses to start in production without `EMAIL_URL`, because sign-up and 
 
 1. Create an account with any transactional email provider that offers SMTP (Resend and Brevo both have free tiers).
 2. Verify your sending domain there (it gives you DNS records to add). Until you own a domain, most providers only deliver to your own address, which is enough for testing.
-3. Create SMTP credentials and build the connection string: `smtp+tls://<user>:<password>@<host>:587`. Put it in Render as `EMAIL_URL`; never commit it.
+3. Create SMTP credentials and build the connection string: `smtp+tls://<user>:<password>@<host>:587`. Put it in Render as `EMAIL_URL`; never commit it. Render's free web services block outbound SMTP on ports 25, 465 and 587 (the send times out), so on the free plan use the provider's alternate port, for Resend `smtp+tls://resend:<api key>@smtp.resend.com:2587`.
 4. Keep `EMAIL_HOURLY_LIMIT` below the provider's free allowance (default 100 per hour). When the cap is hit, emails stop and an error is logged instead of using up the quota.
 5. `EMAIL_DELIVERY=inline` sends during the request, which works without the paid worker. Switch to `celery` once the worker runs.
 

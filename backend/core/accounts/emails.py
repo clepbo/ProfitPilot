@@ -70,8 +70,10 @@ def deliver(to: str, subject: str, text: str, html: str) -> None:
 def send(to: str, template: str, context: dict[str, Any]) -> None:
     """Render and send one email, inline or through the worker.
 
-    Errors are logged and re-raised by the transport; the global hourly cap
-    protects the provider quota from abuse."""
+    A failed inline send is logged and swallowed: the caller's action (sign-up,
+    reset request, ...) has already happened, the person can ask for the email
+    again, and a 500 here would also reveal which addresses exist. The global
+    hourly cap protects the provider quota from abuse."""
     if not ratelimit.email_quota_available():
         logger.error("email not sent: EMAIL_HOURLY_LIMIT reached (template=%s)", template)
         return
@@ -81,4 +83,8 @@ def send(to: str, template: str, context: dict[str, Any]) -> None:
 
         send_email.delay(to, subject, text, html)
     else:
-        deliver(to, subject, text, html)
+        try:
+            deliver(to, subject, text, html)
+        except Exception:
+            # The recipient is left out of the log on purpose (personal data).
+            logger.exception("email not sent: delivery failed (template=%s)", template)
