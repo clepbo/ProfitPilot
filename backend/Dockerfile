@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # One image for the API and the Celery worker; the command decides the role.
-FROM python:3.13-slim-bookworm AS base
+FROM python:3.15-slim-bookworm AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
