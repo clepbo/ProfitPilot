@@ -30,6 +30,8 @@ RESET_PER_EMAIL = Rule("reset-email", 3, 60 * 60)
 RESEND_PER_USER = Rule("resend-user", 3, 60 * 60)
 VERIFY_PER_IP = Rule("verify-ip", 30, 15 * 60)
 SETTINGS_PER_USER = Rule("settings-user", 10, 60 * 60)
+CREATE_BUSINESS_PER_USER = Rule("create-business-user", 10, 60 * 60)
+INVITES_PER_BUSINESS = Rule("invites-business", 30, 60 * 60)
 LOGIN_FAILURES = Rule("login-fail", 0, 15 * 60)  # limit comes from settings
 
 
