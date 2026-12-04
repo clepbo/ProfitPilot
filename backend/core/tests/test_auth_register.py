@@ -26,7 +26,7 @@ def test_register_creates_unverified_user_and_sends_link(client: Client) -> None
     assert not user.email_verified
     assert user.password.startswith("md5$")  # hashed (fast hasher in tests)
     assert mail.outbox[0].to == ["new@example.com"]
-    assert "/verify-email?token=" in mail.outbox[0].body
+    assert "/verify-email#token=" in mail.outbox[0].body
     # Only the hash of the token is stored.
     raw = last_token()
     assert not EmailToken.objects.filter(token_hash=raw).exists()

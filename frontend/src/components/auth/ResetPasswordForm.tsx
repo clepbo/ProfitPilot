@@ -3,13 +3,16 @@
 import Link from "next/link";
 import { useState } from "react";
 import { auth } from "@/lib/api";
+import { useHashToken } from "@/lib/hash-token";
 import { Field, Notice, PASSWORD_HINT, SubmitButton } from "./ui";
 
-export function ResetPasswordForm({ token }: { token: string }) {
+export function ResetPasswordForm() {
+  const token = useHashToken();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
 
+  if (token === null) return null;
   if (!token) {
     return (
       <Notice tone="error">
@@ -32,7 +35,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
     }
     setBusy(true);
     setError("");
-    const result = await auth.confirmReset(token, password);
+    const result = await auth.confirmReset(token ?? "", password);
     setBusy(false);
     if (result.ok) setDone(result.data.detail);
     else setError(result.error);

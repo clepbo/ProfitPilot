@@ -161,3 +161,9 @@ def test_cross_origin_post_is_refused_over_https() -> None:
         headers={"X-CSRFToken": token, "Origin": "https://evil.example"},
     )
     assert response.status_code == 403
+
+
+def test_api_responses_are_not_cached(client: Client) -> None:
+    make_user()
+    login(client)
+    assert "no-store" in client.get("/api/auth/me")["Cache-Control"]

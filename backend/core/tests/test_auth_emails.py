@@ -45,8 +45,8 @@ def test_unknown_template_refused() -> None:
 
 def test_links_use_configured_frontend_url(settings: object) -> None:
     settings.FRONTEND_URL = "https://app.example.com"  # type: ignore[attr-defined]
-    assert emails.frontend_link("/verify-email", token="a b") == (
-        "https://app.example.com/verify-email?token=a+b"
+    assert emails.frontend_link("/verify-email", fragment={"token": "a b"}) == (
+        "https://app.example.com/verify-email#token=a+b"
     )
 
 

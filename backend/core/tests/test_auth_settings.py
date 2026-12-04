@@ -141,3 +141,26 @@ def test_wrong_current_password_counts_toward_lockout(client: Client) -> None:
 )
 def test_signed_in_endpoints_reject_anonymous(client: Client, path: str) -> None:
     assert post(client, path, {}).status_code == 401
+
+
+def test_password_change_cancels_pending_email_change(client: Client) -> None:
+    """Someone who knew the old password can't finish an email change later."""
+    user = make_user()
+    signed = signed_in_client(user)
+    post(signed, "/account/email", {"current_password": PASSWORD, "new_email": "x@example.com"})
+    token = last_token("x@example.com")
+    post(signed, "/account/password", {"current_password": PASSWORD, "new_password": NEW_PASSWORD})
+    assert post(client, "/verify-email", {"token": token}).status_code == 400
+    user.refresh_from_db()
+    assert user.email == "owner@example.com"
+
+
+def test_settings_refused_while_locked(client: Client) -> None:
+    user = make_user()
+    signed = signed_in_client(user)
+    for i in range(5):
+        post(client, "/login", {"email": user.email, "password": f"wrong {i} password"})
+    response = post(signed, "/account/deletion", {"current_password": PASSWORD})
+    assert response.status_code == 429
+    user.refresh_from_db()
+    assert user.deletion_requested_at is None

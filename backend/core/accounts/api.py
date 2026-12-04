@@ -76,7 +76,7 @@ def _send_verification(user: User) -> None:
         "verify_email",
         {
             "name": user.full_name,
-            "link": emails.frontend_link("/verify-email", token=raw),
+            "link": emails.frontend_link("/verify-email", fragment={"token": raw}),
             "ttl_hours": settings.EMAIL_VERIFICATION_TTL_HOURS,
         },
     )
@@ -87,6 +87,7 @@ def _send_password_changed(user: User) -> None:
 
 
 def _require_current_password(request: HttpRequest, user: User, password: str) -> None:
+    ratelimit.check_not_locked(user.email)
     if not user.check_password(password):
         # Counts toward the same lockout as sign-in, so a hijacked session
         # cannot be used to guess the password.
@@ -251,7 +252,7 @@ def password_reset(request: HttpRequest, payload: EmailIn) -> Status[MessageOut]
             user.email,
             "password_reset",
             {
-                "link": emails.frontend_link("/reset-password", token=raw),
+                "link": emails.frontend_link("/reset-password", fragment={"token": raw}),
                 "ttl_minutes": settings.PASSWORD_RESET_TTL_MINUTES,
             },
         )
@@ -283,6 +284,9 @@ def password_reset_confirm(request: HttpRequest, payload: ResetConfirmIn) -> Mes
             user.email_verified_at = timezone.now()
         # A new password hash invalidates every existing session of this user.
         user.save(update_fields=["password", "email_verified_at"])
+    # A pending email change could have been started by someone who had the
+    # old password; it must not survive the reset.
+    tokens.invalidate(user, [Purpose.RESET_PASSWORD, Purpose.CHANGE_EMAIL])
     ratelimit.clear_login_failures(user.email, unlock=True)
     _send_password_changed(user)
     _log("password_reset.completed", request, user)
@@ -302,7 +306,7 @@ def change_password(request: HttpRequest, payload: ChangePasswordIn) -> MessageO
     user.save(update_fields=["password"])
     # Keep this session; every other session is signed out by the new hash.
     update_session_auth_hash(request, user)
-    tokens.invalidate(user, [Purpose.RESET_PASSWORD])
+    tokens.invalidate(user, [Purpose.RESET_PASSWORD, Purpose.CHANGE_EMAIL])
     _send_password_changed(user)
     _log("password.changed", request, user)
     return MessageOut(detail="Your password was changed. Other devices were signed out.")
@@ -323,7 +327,7 @@ def change_email(request: HttpRequest, payload: ChangeEmailIn) -> Status[Message
             payload.new_email,
             "change_email",
             {
-                "link": emails.frontend_link("/verify-email", token=raw),
+                "link": emails.frontend_link("/verify-email", fragment={"token": raw}),
                 "ttl_hours": settings.EMAIL_CHANGE_TTL_HOURS,
             },
         )

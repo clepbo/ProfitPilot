@@ -9,7 +9,7 @@ from django.test import Client
 from core.models import User
 
 PASSWORD = "correct horse battery staple 42"
-TOKEN_RE = re.compile(r"token=([A-Za-z0-9_\-]+)")
+TOKEN_RE = re.compile(r"#token=([A-Za-z0-9_\-]+)")
 
 
 def post(client: Client, path: str, data: dict[str, Any] | None = None) -> Any:

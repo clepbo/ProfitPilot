@@ -34,9 +34,12 @@ TEMPLATES = frozenset(
 )
 
 
-def frontend_link(path: str, **params: str) -> str:
-    query = f"?{urlencode(params)}" if params else ""
-    return f"{settings.FRONTEND_URL}{path}{query}"
+def frontend_link(path: str, *, fragment: dict[str, str] | None = None) -> str:
+    """A link into the web app. Secrets go in the #fragment, which browsers
+    never send to any server, so tokens stay out of access logs and
+    Referer headers."""
+    suffix = f"#{urlencode(fragment)}" if fragment else ""
+    return f"{settings.FRONTEND_URL}{path}{suffix}"
 
 
 def _single_line(value: str) -> str:

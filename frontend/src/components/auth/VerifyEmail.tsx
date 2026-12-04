@@ -3,16 +3,19 @@
 import Link from "next/link";
 import { useState } from "react";
 import { auth } from "@/lib/api";
+import { useHashToken } from "@/lib/hash-token";
 import { Notice } from "./ui";
 
 /**
  * Confirmation needs a click rather than happening on page load, so email
  * security scanners that open links can't use up the one-time token.
  */
-export function VerifyEmail({ token }: { token: string }) {
+export function VerifyEmail() {
+  const token = useHashToken();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
 
+  if (token === null) return null;
   if (!token)
     return (
       <Notice tone="error">This link is incomplete. Open the link from your email again.</Notice>
@@ -20,7 +23,7 @@ export function VerifyEmail({ token }: { token: string }) {
 
   async function confirm() {
     setBusy(true);
-    const response = await auth.verifyEmail(token);
+    const response = await auth.verifyEmail(token ?? "");
     setBusy(false);
     setResult(
       response.ok
