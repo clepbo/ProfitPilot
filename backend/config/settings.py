@@ -51,7 +51,13 @@ if render_host := env.str("RENDER_EXTERNAL_HOSTNAME", default=""):
 if IS_PRODUCTION and not ALLOWED_HOSTS:
     raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS is required in production")
 
-CSRF_TRUSTED_ORIGINS: list[str] = env.list("DJANGO_CSRF_TRUSTED_ORIGINS", default=[])
+# The browser talks to the Next.js site, which proxies /api/* here, so the
+# request's Origin is the site's URL, not this API's host. List every site
+# URL that may call the API (production, the staging branch URL).
+CSRF_TRUSTED_ORIGINS: list[str] = env.list(
+    "DJANGO_CSRF_TRUSTED_ORIGINS",
+    default=[] if IS_PRODUCTION else ["http://localhost:3000", "http://127.0.0.1:3000"],
+)
 
 INSTALLED_APPS = [
     "django.contrib.admin",

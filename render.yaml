@@ -27,6 +27,16 @@ services:
         sync: false
       - key: DJANGO_CSRF_TRUSTED_ORIGINS
         sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: EMAIL_URL
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
+      - key: EMAIL_DELIVERY
+        value: inline
+      - key: EMAIL_HOURLY_LIMIT
+        value: "100"
       - key: DATABASE_URL
         sync: false
       - key: DATABASE_MIGRATE_URL
