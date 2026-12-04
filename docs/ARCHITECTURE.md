@@ -1,0 +1,150 @@
+# ProfitPilot: Stack and architecture
+
+Status: **confirmed** by the project owner on 2026-12-04. Source: [PRD.md](PRD.md).
+Items still marked **[Assumption]** are open and need confirming before the milestone that depends on them.
+The short version for day-to-day work is [ARCHITECTURE_ESSENTIALS.md](ARCHITECTURE_ESSENTIALS.md).
+
+---
+
+## 1. Recommended stack
+
+| Concern | Choice | Why |
+|---|---|---|
+| Backend API | **Python 3.13 + Django 5.2 LTS + Django Ninja** (typed REST API) | The core of the product is data wrangling (xlsx/csv, validation, aggregation), and Python's data tooling is the strongest. Django gives auth, migrations, permissions and an admin UI out of the box. |
+| Data processing | **pandas + openpyxl** for reading, **Pandera** for schema validation, **DuckDB** for aggregations | Pandera expresses "required field, type, range, relationship" checks declaratively and reports row-level failures instead of dropping rows. DuckDB is fast on Parquet with no extra server. |
+| Database | **PostgreSQL 16** with Row-Level Security | One database, tenant isolation enforced by the database itself (see §2). |
+| Background jobs | **Celery + Redis** | Mature retries, timeouts, separate queues for heavy work (processing, PDF) and light work (file inspection). |
+| File storage | **S3-compatible object storage** (Cloudflare R2 hosted, SeaweedFS locally) | Raw uploads, cleaned Parquet snapshots and exported PDFs. Private bucket, short-lived signed URLs only. |
+| Frontend | **Next.js (React, TypeScript) + Tailwind + Apache ECharts** | ECharts covers KPI trends, comparisons and drill-down well. The same chart components are reused for the PDF (see §4). |
+| PDF export | **Playwright (headless Chromium) in a worker**, printing a dedicated report page | PDF looks exactly like the dashboard, with no second charting stack to maintain. |
+| Excel export | **XlsxWriter** | Summary and data exports. |
+| Local dev / deploy | **Docker Compose** locally. Until launch: Next.js on **Vercel**, API and worker on **Render** (Docker), **Render Key Value** for Redis, **Neon** for Postgres, **Cloudflare R2** for files | Everything runs in Docker, so the host can change later. See [DEPLOYMENT.md](DEPLOYMENT.md). |
+
+**Alternative considered and rejected:** an all-TypeScript stack (Next.js + Prisma + BullMQ). Fewer languages, but the validation and analytics code would be noticeably weaker than pandas/Pandera/DuckDB, and the data engine is the heart of this product.
+
+The product is for businesses generally. Restaurants are the first module and the kickoff test data set, so nothing in `core/` may mention restaurants.
+
+### Repo layout (monorepo)
+
+```
+backend/
+  core/              # Layer A: accounts, workspaces, uploads, jobs, reports, exports, audit
+  modules/
+    base.py          # IndustryModule contract + registry
+    restaurant/      # Layer B: Restaurant Intelligence module
+  config/            # Django settings, URLs, Celery app
+  bin/predeploy.sh   # migrations (owner role) + RLS role check (app role)
+frontend/            # Next.js app (workspace UI + /print report pages)
+docs/                # PRD, architecture, deployment
+docker/              # local Postgres role setup, local S3 config
+docker-compose.yml
+render.yaml          # Render blueprint (API, worker, Key Value)
+```
+
+The platform layer lives in `backend/core/` rather than `backend/platform/`, because a top-level Python package named `platform` would shadow the standard library module of the same name.
+
+
+---
+
+## 2. Per-business data isolation
+
+Model: **shared database, shared schema, `business_id` on every tenant-owned row**, defended in three layers.
+
+1. **Application layer.** Every request resolves the active business from the URL (`/api/b/{business_id}/...`) and checks the user's `Membership(user, business, role)`. Tenant models use a `TenantScopedManager` that refuses to query without a business context.
+2. **Database layer (Postgres RLS).** Every tenant table has a policy `business_id = current_setting('app.business_id')::uuid`. Middleware runs `SET LOCAL app.business_id = ...` at the start of each request transaction; Celery tasks do the same from the job's business. The app connects as a role **without** `BYPASSRLS`, so a missed filter in code returns nothing instead of another tenant's data. Platform-admin tooling uses a separate DB role.
+3. **Storage layer.** Object keys are prefixed `businesses/{business_id}/...`. Files are never served directly; the API checks membership, then issues a signed URL valid for a few minutes.
+
+Roles from the PRD map to `Membership.role`: Owner, Manager, Analyst, Viewer. Platform Administrator is a separate flag on the user, not a business role. A user can belong to several businesses and switch between them (business switcher, in the MVP).
+
+Database roles: migrations run as the schema owner (`DATABASE_MIGRATE_URL`). The app connects as a separate role with `NOSUPERUSER NOBYPASSRLS` (`DATABASE_URL`). `manage.py check_db_role` runs before every deploy and fails it if the app role could bypass RLS.
+
+**Guarantee test:** an automated test suite creates two businesses and asserts every API endpoint and every task returns 404/empty for the other business's IDs. This covers the acceptance criterion "Separate businesses cannot access one another's data".
+
+Audit: an append-only `AuditEvent(business_id, user_id, action, target, at)` for logins, uploads, mapping confirmations, report generation, exports and membership changes.
+
+---
+
+## 3. How industry modules plug in
+
+The platform (Layer A) knows nothing about restaurants. A module (Layer B) is a Python package that registers one object implementing a fixed contract:
+
+```python
+class IndustryModule(Protocol):
+    key: str                      # "restaurant"
+    version: str                  # bumps when calculations change
+    def dataset_schema() -> DatasetSchema
+        # tables (orders, order_items, products, customers, outlets,
+        # expenses, purchases, inventory, stock_movements, recipes),
+        # fields, types, required/optional, relationships, column synonyms
+    def validators() -> list[Check]       # module-specific rules beyond the schema
+    def process(dataset: CleanDataset, ctx) -> MetricResults
+        # pure function: validated tables in, metric tables out
+    def dashboard_spec() -> DashboardSpec # KPI cards, charts, filters, bound to metric ids
+    def metric_definitions() -> dict      # plain-language definitions, used in PDF appendix
+    def insight_rules() -> list[Rule]     # later: written observations from computed numbers
+```
+
+How the platform uses it:
+
+- **Registry:** modules are discovered at startup (Django app + a registry entry). A `ModuleActivation(business, module_key)` row controls which modules a business can use; the platform admin toggles it.
+- **Mapping UI is generic:** it renders whatever `dataset_schema()` says, and pre-fills mappings from the synonyms list (`Order_Date` ↔ `Transaction_Date`). Saved mappings are reused for the next period's upload.
+- **Validation is generic plus module rules:** Pandera schemas are built from `dataset_schema()`, then `validators()` add module rules (e.g. order items must reference an existing order).
+- **Dashboards are spec-driven:** the frontend renders `dashboard_spec()` JSON, so a new module needs no new frontend pages for standard charts (custom components are still possible).
+- **Storage of results:** each module owns its result tables (e.g. `restaurant_sales_daily(business_id, report_run_id, date, outlet_id, product_id, category, revenue, orders, ...)`) with the same RLS policy. Filters (date, outlet, product, category) query these pre-aggregated tables, so filtering is fast and doesn't reprocess.
+- **Profit guard:** profitability metrics declare their required inputs (e.g. product cost coverage ≥ a threshold). If inputs are missing or unreliable, the metric is returned as *unavailable, with the reason*, never substituted with revenue. Threshold: **95% of revenue must have cost data** (confirmed 2026-12-04).
+
+Adding the HR or Retail module later = a new package implementing the contract, plus its result tables. No changes to auth, upload, jobs, exports or admin.
+
+---
+
+## 4. Background processing of uploads
+
+Each upload goes through explicit, visible stages. Every stage is a Celery task that updates a `Job` row (`stage`, `status`, `progress`, `error`, timestamps), which the UI polls (or streams via SSE).
+
+```
+UPLOADED → INSPECTED → MAPPED → VALIDATED → CONFIRMED → PROCESSED → READY
+                                                        ↘ FAILED (with reason)
+```
+
+1. **Upload.** Browser uploads directly to object storage with a pre-signed URL (keeps large files off the API server). A `SourceFile` row records name, size, checksum. Files can be removed or replaced until processing starts. **[Assumption]** 50 MB per file limit for MVP.
+2. **Inspect** (light queue). Read sheet names, headers, row counts and a 50-row preview. Guess which sheet is which table using the module's synonyms.
+3. **Map** (user). Guided mapping screen; user confirms sheet→table and column→field.
+4. **Validate** (heavy queue). Apply mapping, run Pandera + module checks. Every problem becomes a `ValidationIssue(row_ref, field, severity, code, message, suggestion)`. Rows are tagged valid / warning / error; **nothing is deleted or modified in the source**. Produces the data-quality summary (received, valid, warnings, needing correction, unmatched fields, recommended fixes).
+5. **Confirm** (user). User accepts warnings or uploads corrected files.
+6. **Process** (heavy queue). Cleaned tables are written as an immutable **Parquet snapshot** (`DatasetVersion`). The module's `process()` runs over it (DuckDB/pandas) and writes result tables. A `ReportRun` records dataset version, module version, mapping, parameters and row counts, which gives traceability for "how was this number calculated".
+7. **Ready.** Dashboard available; the `ReportRun` appears in report history.
+
+Reliability: tasks are idempotent (keyed by job id), have time limits and limited retries, and any exception sets `FAILED` with a user-readable message plus a stack trace visible only to platform admins. The admin interface lists jobs across businesses for monitoring.
+
+Saved datasets: each new period's upload creates a new `DatasetVersion`; reports can combine versions for period comparisons. **[Assumption]** For MVP, a new upload for the same business appends or replaces by date range; exact merge rules to be agreed.
+
+---
+
+## 5. PDF export
+
+1. User clicks **Export PDF** with the current period and filters. API creates an `Export` row and queues a task on the `exports` queue.
+2. The worker launches headless Chromium (Playwright) and opens `frontend /print/reports/{report_run_id}?filters=...` with a single-use token valid ~2 minutes, scoped to that business and report.
+3. The print page renders the same ECharts components as the dashboard, in a print layout: cover (business name, reporting period, generation date), executive summary, KPI sections, and an appendix of metric definitions from `metric_definitions()`, including "unavailable" notes for profit metrics when cost data is insufficient.
+4. `page.pdf()` output is stored at `businesses/{id}/exports/...`; the user gets a signed download link and the export appears in report history.
+
+Excel export runs as a similar task with XlsxWriter (summary sheet + metric tables).
+
+**Fallback:** if running Chromium on the chosen host is a problem, switch to WeasyPrint with server-rendered charts. More work to keep visuals consistent, so it's the second choice.
+
+---
+
+## 6. Platform administration
+
+MVP: a separate admin area at `/admin` (Django admin, staff-only, separate DB role) for businesses, users, module activation, job monitoring and error review. A custom admin UI can replace it later. Subscription plans are modelled (`Plan`, `Subscription`) but billing is out of MVP scope per the PRD.
+
+---
+
+## 7. Decisions and open questions
+
+Decided 2026-12-04: Python/Django + Next.js stack; hosting until launch as in section 1; profit guard at 95% cost coverage; business switcher in the MVP; synthetic restaurant workbooks (no real customer data) as test fixtures in `backend/modules/restaurant/tests/fixtures/`.
+
+Still open:
+
+1. Data region for production (affects the Neon and R2 region choice at launch).
+2. Maximum expected file size and row counts per upload (50 MB per file is assumed for the MVP).
+3. Merge rules when a new upload overlaps an earlier period.
