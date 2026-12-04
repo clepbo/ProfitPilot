@@ -23,6 +23,7 @@ const FIELD_LABELS: Record<string, string> = {
   currency: "Currency",
   timezone: "Time zone",
   role: "Role",
+  size: "File size",
 };
 
 type ValidationItem = { loc?: unknown[]; msg?: string };
@@ -328,3 +329,196 @@ export const workspaces = {
   decline: (invitationId: number) =>
     apiRequest<Message>(`/api/invitations/${invitationId}/decline`, { method: "POST" }),
 };
+
+// --- Data uploads (M3) -----------------------------------------------------------
+
+export type UploadStage =
+  | "uploaded"
+  | "inspected"
+  | "mapped"
+  | "validated"
+  | "confirmed"
+  | "processed"
+  | "ready"
+  | "failed";
+
+export type FileStatus =
+  "awaiting_upload" | "uploaded" | "inspecting" | "inspected" | "rejected" | "failed";
+
+export type Job = {
+  id: string;
+  status: "queued" | "running" | "succeeded" | "failed";
+  progress: number;
+  step: string;
+  error: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+};
+
+export type SheetSummary = {
+  name: string;
+  hidden: boolean;
+  row_count: number;
+  column_count: number;
+  detected_table: string | null;
+  detected_label: string | null;
+  detected_level: "high" | "medium" | null;
+};
+
+export type SourceFile = {
+  id: string;
+  name: string;
+  kind: "xlsx" | "csv";
+  size_bytes: number;
+  status: FileStatus;
+  error: string;
+  created_at: string;
+  uploaded_at: string | null;
+  inspected_at: string | null;
+  replaces: string | null;
+  can_retry: boolean;
+  job: Job | null;
+  sheets: SheetSummary[];
+};
+
+export type DataUpload = {
+  id: string;
+  module_key: string;
+  stage: UploadStage;
+  editable: boolean;
+  created_at: string;
+  updated_at: string;
+  created_by_name: string;
+  file_count: number;
+  total_bytes: number;
+  files: SourceFile[];
+};
+
+export type StorageUse = {
+  used_bytes: number;
+  limit_bytes: number;
+  max_file_bytes: number;
+  max_files_per_upload: number;
+};
+
+export type UploadDetail = DataUpload & { storage: StorageUse };
+
+export type SignedUpload = {
+  method: "PUT";
+  url: string;
+  headers: Record<string, string>;
+  expires_in: number;
+};
+
+export type CellValue = string | number | boolean | null;
+
+export type InspectedColumn = {
+  name: string;
+  type: "number" | "date" | "text" | "bool" | "mixed" | "empty";
+  filled: number;
+  blank: number;
+};
+
+export type DetectedTable = {
+  table: string;
+  label: string;
+  confidence: number;
+  level: "high" | "medium";
+  matched_columns: Record<string, string>;
+  missing_required: string[];
+  unmatched_columns: string[];
+};
+
+export type InspectedSheet = {
+  name: string;
+  hidden: boolean;
+  header_row: number | null;
+  columns: InspectedColumn[];
+  row_count: number;
+  blank_rows: number;
+  preview: CellValue[][];
+  notes: string[];
+  detected: DetectedTable | null;
+};
+
+export type Inspection = {
+  format: "xlsx" | "csv";
+  encoding?: string;
+  delimiter?: string;
+  sheets: InspectedSheet[];
+};
+
+const up = (id: string, rest = "") => b(id, `/uploads${rest}`);
+
+export const uploads = {
+  list: (id: string) => apiRequest<{ uploads: DataUpload[]; storage: StorageUse }>(up(id)),
+  create: (id: string) => apiRequest<UploadDetail>(up(id), { method: "POST" }),
+  get: (id: string, uploadId: string) => apiRequest<UploadDetail>(up(id, `/${uploadId}`)),
+  discard: (id: string, uploadId: string) =>
+    apiRequest<null>(up(id, `/${uploadId}`), { method: "DELETE" }),
+  startFile: (
+    id: string,
+    uploadId: string,
+    body: { name: string; size: number; replaces?: string },
+  ) =>
+    apiRequest<{ file: SourceFile; upload: SignedUpload }>(up(id, `/${uploadId}/files`), {
+      method: "POST",
+      body,
+    }),
+  completeFile: (id: string, uploadId: string, fileId: string) =>
+    apiRequest<SourceFile>(up(id, `/${uploadId}/files/${fileId}/complete`), { method: "POST" }),
+  retry: (id: string, uploadId: string, fileId: string) =>
+    apiRequest<SourceFile>(up(id, `/${uploadId}/files/${fileId}/inspect`), { method: "POST" }),
+  inspection: (id: string, uploadId: string, fileId: string) =>
+    apiRequest<{ file: SourceFile; inspection: Inspection | null }>(
+      up(id, `/${uploadId}/files/${fileId}/inspection`),
+    ),
+  removeFile: (id: string, uploadId: string, fileId: string) =>
+    apiRequest<null>(up(id, `/${uploadId}/files/${fileId}`), { method: "DELETE" }),
+};
+
+/**
+ * Send a file straight to storage with the short-lived signed URL the API
+ * gave us. XMLHttpRequest rather than fetch, because only it reports upload
+ * progress. No cookies go with it: the signature is the only credential.
+ */
+export function sendToStorage(
+  signed: SignedUpload,
+  file: Blob,
+  onProgress: (fraction: number) => void,
+): Promise<{ ok: boolean; error?: string }> {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(signed.method, signed.url);
+    xhr.withCredentials = false;
+    for (const [name, value] of Object.entries(signed.headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () =>
+      resolve(
+        xhr.status >= 200 && xhr.status < 300
+          ? { ok: true }
+          : { ok: false, error: "The file couldn't be stored. Please try again." },
+      );
+    xhr.onerror = () =>
+      resolve({
+        ok: false,
+        error: "The upload was interrupted. Check your connection and try again.",
+      });
+    xhr.send(file);
+  });
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+}

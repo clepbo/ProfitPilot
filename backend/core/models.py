@@ -258,3 +258,140 @@ class AuditEvent(models.Model):
 
     def __str__(self) -> str:
         return f"{self.action} at {self.at:%Y-%m-%d %H:%M}"
+
+
+# --- Data uploads (M3) -----------------------------------------------------------
+#
+# A DataUpload is one set of files a business sends in for one industry module.
+# Files go straight from the browser to private object storage under
+# businesses/{business_id}/uploads/..., then a background job inspects each
+# one. Nothing in a file is changed: inspection only reads it.
+
+
+class UploadStage(models.TextChoices):
+    """The stages a data upload moves through (docs/ARCHITECTURE.md section 4).
+    M3 covers the first two; later milestones add the rest."""
+
+    UPLOADED = "uploaded", "Uploaded"
+    INSPECTED = "inspected", "Inspected"
+    MAPPED = "mapped", "Mapped"
+    VALIDATED = "validated", "Validated"
+    CONFIRMED = "confirmed", "Confirmed"
+    PROCESSED = "processed", "Processed"
+    READY = "ready", "Ready"
+    FAILED = "failed", "Failed"
+
+
+# Files can be added, removed or replaced until processing starts.
+EDITABLE_STAGES = frozenset({UploadStage.UPLOADED, UploadStage.INSPECTED})
+
+
+class DataUpload(TenantModel):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    module_key = models.CharField(max_length=32)
+    stage = models.CharField(
+        max_length=16, choices=UploadStage.choices, default=UploadStage.UPLOADED
+    )
+    created_by_id = models.UUIDField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantModel.Meta):
+        indexes: ClassVar = [models.Index(fields=["business", "-created_at"])]
+
+    def __str__(self) -> str:
+        return f"upload {self.id} ({self.stage})"
+
+    @property
+    def editable(self) -> bool:
+        return self.stage in EDITABLE_STAGES
+
+
+class SourceFile(TenantModel):
+    """One uploaded file. `size_bytes` is reserved against the storage quota
+    from the moment the upload starts."""
+
+    class Kind(models.TextChoices):
+        XLSX = "xlsx", "Excel workbook"
+        CSV = "csv", "CSV file"
+
+    class Status(models.TextChoices):
+        AWAITING_UPLOAD = "awaiting_upload", "Waiting for the file"
+        UPLOADED = "uploaded", "Uploaded"
+        INSPECTING = "inspecting", "Inspecting"
+        INSPECTED = "inspected", "Inspected"
+        REJECTED = "rejected", "Rejected"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    upload = models.ForeignKey(DataUpload, on_delete=models.CASCADE, related_name="files")
+    # As the user named it; shown back as text only, never used as a path.
+    original_name = models.CharField(max_length=255)
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    size_bytes = models.BigIntegerField()
+    storage_key = models.CharField(max_length=512, unique=True)
+    sha256 = models.CharField(max_length=64, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.AWAITING_UPLOAD)
+    # Plain-language reason when rejected or failed.
+    error = models.TextField(blank=True)
+    # Sheets, columns, row counts, a preview and the guessed table per sheet.
+    inspection = models.JSONField(null=True, blank=True)
+    # A file waiting to take another one's place once its upload completes.
+    replaces = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    uploaded_by_id = models.UUIDField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    uploaded_at = models.DateTimeField(null=True, blank=True)
+    inspected_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta(TenantModel.Meta):
+        indexes: ClassVar = [models.Index(fields=["business", "status", "created_at"])]
+
+    def __str__(self) -> str:
+        return f"file {self.id} ({self.status})"
+
+
+class Job(TenantModel):
+    """A unit of background work the UI can follow: queued, running with
+    progress, then succeeded or failed with a reason a person can act on."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        RUNNING = "running", "Running"
+        SUCCEEDED = "succeeded", "Succeeded"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    kind = models.CharField(max_length=32)
+    # What the job works on, e.g. "source_file:<uuid>".
+    target = models.CharField(max_length=128)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
+    progress = models.PositiveSmallIntegerField(default=0)
+    # Short description of the current step, e.g. "Reading sheet Orders".
+    step = models.CharField(max_length=200, blank=True)
+    error = models.TextField(blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(default=timezone.now)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta(TenantModel.Meta):
+        indexes: ClassVar = [models.Index(fields=["business", "target", "-created_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.target} ({self.status})"
+
+
+class StorageUsage(models.Model):
+    """Bytes stored across every business: one row (id=1). Not tenant data,
+    so it has no business and no RLS; it lets the app keep the whole bucket
+    inside the hosting plan's free allowance without reading other
+    businesses' rows."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    bytes_used = models.BigIntegerField(default=0)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    def __str__(self) -> str:
+        return f"{self.bytes_used} bytes stored"

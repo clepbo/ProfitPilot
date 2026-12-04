@@ -139,7 +139,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       label: "Workspace",
       items: [
         { href: base, label: "Overview", icon: HomeIcon },
-        { href: `${base}/data`, label: "Data uploads", icon: UploadIcon, soon: true },
+        ...(can("manage_datasets")
+          ? [{ href: `${base}/data`, label: "Data uploads", icon: UploadIcon }]
+          : []),
         { href: `${base}/reports`, label: "Reports", icon: ReportIcon, soon: true },
       ],
     },
@@ -154,7 +156,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       ],
     },
   ];
-  const current = sections.flatMap((s) => s.items).find((item) => item.href === pathname);
+  const current = sections
+    .flatMap((s) => s.items)
+    .find((item) => isActive(item.href, pathname, base));
 
   const sidebar = (
     <Sidebar
@@ -270,7 +274,7 @@ function Sidebar({
               {section.label}
             </p>
             {section.items.map(({ href, label, icon: Icon, soon }) => {
-              const active = pathname === href;
+              const active = isActive(href, pathname, `/b/${business.id}`);
               if (soon)
                 return (
                   <span
@@ -323,6 +327,12 @@ function Sidebar({
       </div>
     </aside>
   );
+}
+
+/** A nav item is active on its own page and on pages below it (an upload's
+ * page keeps "Data uploads" highlighted). Overview matches only itself. */
+function isActive(href: string, pathname: string, base: string): boolean {
+  return pathname === href || (href !== base && pathname.startsWith(`${href}/`));
 }
 
 /** Close a popover on outside click or Escape. */

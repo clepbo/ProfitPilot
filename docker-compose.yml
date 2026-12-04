@@ -17,6 +17,8 @@ x-backend: &backend
     DATABASE_MIGRATE_URL: postgres://profitpilot:profitpilot@db:5432/profitpilot
     REDIS_URL: redis://redis:6379/0
     STORAGE_ENDPOINT_URL: http://storage:8333
+    # Browsers upload straight to storage, which they reach on localhost.
+    STORAGE_PUBLIC_ENDPOINT_URL: http://localhost:8333
     STORAGE_REGION: us-east-1
     STORAGE_BUCKET: profitpilot-local
     STORAGE_ACCESS_KEY_ID: localdev

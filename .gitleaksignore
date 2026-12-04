@@ -1,0 +1,3 @@
+# False positives, reviewed. One fingerprint per line.
+# A keyword argument named `key` in a quota helper (no secret); renamed since.
+1fa82eeadd28072077877b38744a2fb876777530:backend/core/uploads/quota.py:generic-api-key:76
