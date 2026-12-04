@@ -73,13 +73,11 @@ Every deploy runs `manage.py check_db_role` and fails on purpose if `DATABASE_UR
 ## 4. Render (API, Redis, worker)
 
 1. **New → Blueprint**, connect the GitHub repo, and pick `render.yaml`. It creates `profitpilot-api-staging` and `profitpilot-redis-staging`, both deploying the `staging` branch.
-2. When asked, enter:
+2. `DJANGO_CSRF_TRUSTED_ORIGINS` is already set in `render.yaml` to the staging web address (`https://profitpilot-git-staging-profit-pilot6.vercel.app`); without it the API refuses sign-in. `FRONTEND_URL` (where links in emails point) is set to the same address. When asked, enter the secrets:
 
    | Variable | Value |
    |---|---|
    | `DJANGO_SECRET_KEY` | output of `python -c "import secrets; print(secrets.token_urlsafe(64))"` |
-   | `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://profitpilot-git-staging-profit-pilot6.vercel.app` (every site URL whose pages call the API, comma-separated; sign-in fails with "Your session expired" if it is missing) |
-   | `FRONTEND_URL` | `https://profitpilot-git-staging-profit-pilot6.vercel.app` (where links in emails point) |
    | `EMAIL_URL` | SMTP connection string from step 6 |
    | `DEFAULT_FROM_EMAIL` | e.g. `ProfitPilot <no-reply@yourdomain.com>` (domain verified in step 6) |
    | `DATABASE_URL` | Neon `profitpilot_app` pooled string (step 2) |
