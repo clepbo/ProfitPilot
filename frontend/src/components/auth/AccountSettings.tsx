@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { auth, type ApiResult, type Message, type User } from "@/lib/api";
+import { Panel } from "../ui/PageHeader";
+import { initials } from "../workspace/WorkspaceShell";
 import { PasswordField } from "./PasswordField";
 import { Field, Notice, PASSWORD_HINT, SubmitButton } from "./ui";
 
@@ -37,32 +39,40 @@ export function AccountSettings() {
   }
 
   if (loadError) return <Notice tone="error">{loadError}</Notice>;
-  if (!user) return <p className="text-sm opacity-70">Loading…</p>;
+  if (!user) return <p className="text-sm text-fg-muted">Loading…</p>;
 
   return (
-    <div className="flex flex-col gap-8">
-      <section className="flex flex-col gap-2">
-        <p className="text-sm opacity-70">Signed in as</p>
-        <p className="font-medium">
-          {user.full_name ? `${user.full_name} · ` : ""}
-          {user.email}
-        </p>
-        {user.email_verified ? null : <VerifyBanner />}
-        {user.deletion_requested_at ? (
-          <Notice tone="info">
-            You asked us to delete this account. We&apos;ll process it within 30 days.
-          </Notice>
-        ) : null}
-        <div className="flex gap-4">
+    <div className="flex max-w-2xl flex-col gap-6">
+      <section className="card flex flex-wrap items-center gap-4 p-5 sm:p-6">
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-slate-800 font-semibold text-white dark:bg-slate-700">
+          {initials(user.full_name || user.email)}
+        </span>
+        <div className="min-w-0 flex-1">
+          {user.full_name ? <p className="truncate font-semibold">{user.full_name}</p> : null}
+          <p className="truncate text-sm text-fg-muted">{user.email}</p>
+        </div>
+        <div className="flex gap-2">
           {user.email_verified ? (
-            <Link href="/app" className="text-sm underline">
+            <Link href="/app?choose=1" className="btn btn-secondary">
               Your businesses
             </Link>
           ) : null}
-          <button type="button" onClick={signOut} className="text-sm underline">
+          <button type="button" onClick={signOut} className="btn btn-ghost">
             Sign out
           </button>
         </div>
+        {user.email_verified ? null : (
+          <div className="w-full">
+            <VerifyBanner />
+          </div>
+        )}
+        {user.deletion_requested_at ? (
+          <div className="w-full">
+            <Notice tone="info">
+              You asked us to delete this account. We&apos;ll process it within 30 days.
+            </Notice>
+          </div>
+        ) : null}
       </section>
 
       {user.email_verified ? (
@@ -171,7 +181,7 @@ function VerifyBanner() {
         type="button"
         onClick={resend}
         disabled={busy}
-        className="self-start text-sm underline disabled:opacity-60"
+        className="link self-start text-sm disabled:opacity-60"
       >
         Send a new confirmation link
       </button>
@@ -213,16 +223,14 @@ function ActionForm({
   }
 
   return (
-    <section className="flex flex-col gap-3 border-t border-slate-200 pt-6 dark:border-slate-800">
-      <h2 className="text-lg font-semibold">{title}</h2>
-      {description ? <p className="text-sm opacity-70">{description}</p> : null}
-      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+    <Panel title={title} description={description}>
+      <form onSubmit={onSubmit} className="flex max-w-md flex-col gap-4">
         {result ? <Notice tone={result.ok ? "success" : "error"}>{result.text}</Notice> : null}
         {children}
-        <SubmitButton busy={busy} variant={danger ? "danger" : "primary"}>
+        <SubmitButton busy={busy} variant={danger ? "danger" : "primary"} full={false}>
           {submit}
         </SubmitButton>
       </form>
-    </section>
+    </Panel>
   );
 }

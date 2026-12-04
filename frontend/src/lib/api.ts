@@ -42,7 +42,21 @@ export function errorMessage(payload: unknown, status: number): string {
   return GENERIC_ERROR;
 }
 
-async function csrfToken(fetchImpl: typeof fetch): Promise<string> {
+// The CSRF token is fetched once and reused: every extra request costs a full
+// round trip to the API, which is slow when the server has just woken up.
+// Django rotates the token at sign-in and sign-out, so those reset it, and a
+// request the API rejects for a stale token is retried once with a fresh one
+// (CSRF failures are refused before any view code runs, so nothing happened).
+let csrfCache: Promise<string> | null = null;
+
+// The list of the person's businesses, kept between pages so moving from the
+// business picker to a workspace (or between workspaces) can draw at once.
+// The API still checks membership on every request; this only saves a wait.
+let businessesCache: Business[] | null = null;
+// The signed-in person, for the header. Same rules as above.
+let userCache: User | null = null;
+
+async function fetchCsrfToken(fetchImpl: typeof fetch): Promise<string> {
   const response = await fetchImpl("/api/auth/csrf", {
     credentials: "same-origin",
     cache: "no-store",
@@ -51,38 +65,98 @@ async function csrfToken(fetchImpl: typeof fetch): Promise<string> {
   return body.csrf_token ?? "";
 }
 
+function csrfToken(fetchImpl: typeof fetch): Promise<string> {
+  if (!csrfCache) {
+    const pending = fetchCsrfToken(fetchImpl);
+    csrfCache = pending;
+    // A failed fetch must not stay cached.
+    pending.catch(() => {
+      if (csrfCache === pending) csrfCache = null;
+    });
+  }
+  return csrfCache;
+}
+
+/** Forget cached tokens and data, e.g. after signing in or out. */
+export function resetApiCache(): void {
+  csrfCache = null;
+  businessesCache = null;
+  userCache = null;
+}
+
+export function cachedUser(): User | null {
+  return userCache;
+}
+
+async function fetchMe(): Promise<ApiResult<User>> {
+  const result = await apiRequest<User>("/api/auth/me");
+  userCache = result.ok ? result.data : null;
+  return result;
+}
+
+/**
+ * Start the API early (and cache a CSRF token) while the person is still
+ * typing. A sleeping server then has a head start before they press Submit.
+ */
+export function warmUpApi(fetchImpl: typeof fetch = fetch): void {
+  void csrfToken(fetchImpl).catch(() => undefined);
+}
+
+// The two ways the API reports a missing or stale CSRF token:
+// core.accounts.security.enforce_csrf and django-ninja's session auth.
+const CSRF_FAILURE = /csrf check failed|your session expired/i;
+
+function isCsrfFailure(status: number, payload: unknown): boolean {
+  const detail = (payload as { detail?: unknown } | null)?.detail;
+  return status === 403 && typeof detail === "string" && CSRF_FAILURE.test(detail);
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  if (response.status === 204) return null;
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
   options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
   fetchImpl: typeof fetch = fetch,
 ): Promise<ApiResult<T>> {
   const method = options.method ?? "GET";
-  let response: Response;
-  try {
+
+  async function send(): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (method !== "GET") {
       headers["X-CSRFToken"] = await csrfToken(fetchImpl);
       headers["Content-Type"] = "application/json";
     }
-    response = await fetchImpl(path, {
+    return fetchImpl(path, {
       method,
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       credentials: "same-origin",
       cache: "no-store",
     });
+  }
+
+  let response: Response;
+  let payload: unknown;
+  try {
+    response = await send();
+    payload = await readJson(response);
+    if (method !== "GET" && isCsrfFailure(response.status, payload)) {
+      csrfCache = null;
+      response = await send();
+      payload = await readJson(response);
+    }
   } catch {
+    csrfCache = null;
     return { ok: false, status: 0, error: NETWORK_ERROR };
   }
 
-  let payload: unknown = null;
-  if (response.status !== 204) {
-    try {
-      payload = await response.json();
-    } catch {
-      payload = null;
-    }
-  }
   if (response.ok) return { ok: true, status: response.status, data: payload as T };
   return { ok: false, status: response.status, error: errorMessage(payload, response.status) };
 }
@@ -98,12 +172,19 @@ export type User = {
 export type Message = { detail: string };
 
 export const auth = {
-  me: () => apiRequest<User>("/api/auth/me"),
+  me: fetchMe,
   register: (body: { email: string; password: string; full_name: string }) =>
     apiRequest<Message>("/api/auth/register", { method: "POST", body }),
-  login: (body: { email: string; password: string }) =>
-    apiRequest<User>("/api/auth/login", { method: "POST", body }),
-  logout: () => apiRequest<null>("/api/auth/logout", { method: "POST" }),
+  login: async (body: { email: string; password: string }) => {
+    const result = await apiRequest<User>("/api/auth/login", { method: "POST", body });
+    if (result.ok) resetApiCache();
+    return result;
+  },
+  logout: async () => {
+    const result = await apiRequest<null>("/api/auth/logout", { method: "POST" });
+    resetApiCache();
+    return result;
+  },
   verifyEmail: (token: string) =>
     apiRequest<Message>("/api/auth/verify-email", { method: "POST", body: { token } }),
   resendVerification: () =>
@@ -201,10 +282,21 @@ export type AuditEvent = {
 
 export type BusinessFields = { name: string; currency: string; timezone: string };
 
+export function cachedBusinesses(): Business[] | null {
+  return businessesCache;
+}
+
+async function listBusinesses(): Promise<ApiResult<Business[]>> {
+  const result = await apiRequest<Business[]>("/api/businesses");
+  if (result.ok) businessesCache = result.data;
+  else if (result.status === 401 || result.status === 403) businessesCache = null;
+  return result;
+}
+
 const b = (id: string, rest = "") => `/api/b/${encodeURIComponent(id)}${rest}`;
 
 export const workspaces = {
-  list: () => apiRequest<Business[]>("/api/businesses"),
+  list: listBusinesses,
   create: (body: BusinessFields) =>
     apiRequest<Business>("/api/businesses", { method: "POST", body }),
   get: (id: string) => apiRequest<Business>(b(id)),

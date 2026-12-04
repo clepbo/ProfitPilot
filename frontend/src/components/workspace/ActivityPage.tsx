@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { workspaces, type AuditEvent } from "@/lib/api";
 import { Notice } from "../auth/ui";
+import { ActivityIcon } from "../ui/icons";
+import { PageHeader, Panel } from "../ui/PageHeader";
 import { useWorkspace } from "./WorkspaceShell";
 
 const LABELS: Record<string, string> = {
@@ -36,27 +38,49 @@ export function ActivityPage() {
   }, [business.id]);
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-semibold tracking-tight">Activity</h1>
+    <div className="max-w-4xl">
+      <PageHeader
+        title="Activity"
+        description="A record of important changes in this business, newest first."
+      />
       {error ? <Notice tone="error">{error}</Notice> : null}
-      {events === null && !error ? <p className="text-sm opacity-70">Loading…</p> : null}
-      {events ? (
-        <ul className="divide-y divide-slate-200 text-sm dark:divide-slate-800">
-          {events.map((e) => (
-            <li key={e.id} className="flex flex-wrap justify-between gap-2 py-2">
-              <span>
-                <strong>{e.actor_name || "Someone"}</strong> · {LABELS[e.action] ?? e.action}
-                {e.action === "membership.role_changed"
-                  ? ` (${String(e.data.from)} → ${String(e.data.to)})`
-                  : ""}
-              </span>
-              <time dateTime={e.at} className="opacity-60">
-                {new Date(e.at).toLocaleString()}
-              </time>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <Panel>
+        {events === null && !error ? <p className="text-sm text-fg-muted">Loading…</p> : null}
+        {events && events.length === 0 ? (
+          <p className="text-sm text-fg-muted">Nothing has happened here yet.</p>
+        ) : null}
+        {events && events.length > 0 ? (
+          <ol className="flex flex-col">
+            {events.map((e, index) => (
+              <li key={e.id} className="relative flex gap-4 pb-5 last:pb-0">
+                {index < events.length - 1 ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-9 bottom-0 left-4 w-px bg-line"
+                  />
+                ) : null}
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface-muted text-fg-muted">
+                  <ActivityIcon width={16} height={16} />
+                </span>
+                <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pt-1.5 text-sm">
+                  <p>
+                    <span className="font-medium">{e.actor_name || "Someone"}</span>{" "}
+                    <span className="text-fg-muted">
+                      {(LABELS[e.action] ?? e.action).toLowerCase()}
+                      {e.action === "membership.role_changed"
+                        ? ` (${String(e.data.from)} → ${String(e.data.to)})`
+                        : ""}
+                    </span>
+                  </p>
+                  <time dateTime={e.at} className="text-xs text-fg-muted">
+                    {new Date(e.at).toLocaleString()}
+                  </time>
+                </div>
+              </li>
+            ))}
+          </ol>
+        ) : null}
+      </Panel>
     </div>
   );
 }

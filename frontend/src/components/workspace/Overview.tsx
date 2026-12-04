@@ -1,29 +1,141 @@
 "use client";
 
 import Link from "next/link";
+import { roleLabel } from "@/lib/api";
+import { CheckItem } from "../auth/ui";
+import { ArrowRightIcon, ChartIcon, ReportIcon, UploadIcon, UsersIcon } from "../ui/icons";
+import { PageHeader, Panel } from "../ui/PageHeader";
 import { useWorkspace } from "./WorkspaceShell";
 
+// The headline figures every business gets once data is uploaded. Until then
+// they show a dash: the dashboard never invents numbers.
+const METRICS = [
+  { label: "Revenue", hint: "Money in, before costs" },
+  { label: "Total costs", hint: "Cost of sales and operating costs" },
+  { label: "Net profit", hint: "Revenue minus all costs" },
+  { label: "Profit margin", hint: "Net profit as a share of revenue" },
+];
+
+function greeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 18) return "Good afternoon";
+  return "Good evening";
+}
+
 export function Overview() {
-  const { business, can } = useWorkspace();
+  const { business, user, can } = useWorkspace();
+  const firstName = user?.full_name?.trim().split(/\s+/)[0];
+  const base = `/b/${business.id}`;
+
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-semibold tracking-tight">{business.name}</h1>
-      <p className="text-sm opacity-70">
-        Currency {business.currency} · Time zone {business.timezone}
-      </p>
-      <div className="rounded-md border border-dashed border-slate-300 p-6 text-sm dark:border-slate-700">
-        <p className="font-medium">No data yet</p>
-        <p className="mt-1 opacity-70">
-          {can("manage_datasets")
-            ? "Uploading your Excel or CSV data is coming next. Your dashboards will appear here."
-            : "Dashboards will appear here once someone on your team uploads data."}
-        </p>
+    <div>
+      <PageHeader
+        title={firstName ? `${greeting()}, ${firstName}` : business.name}
+        description={
+          <>
+            Here&apos;s how <span className="font-medium text-fg">{business.name}</span> is doing.
+          </>
+        }
+        actions={
+          can("manage_members") ? (
+            <Link href={`${base}/members`} className="btn btn-secondary">
+              <UsersIcon width={18} height={18} />
+              Invite team
+            </Link>
+          ) : null
+        }
+      />
+
+      <section aria-label="Key figures" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {METRICS.map((metric) => (
+          <div key={metric.label} className="card p-5">
+            <p className="text-sm font-medium text-fg-muted">{metric.label}</p>
+            <p className="mt-3 text-3xl font-semibold tracking-tight text-fg-muted/60">—</p>
+            <p className="mt-2 text-xs text-fg-muted">{metric.hint}</p>
+          </div>
+        ))}
+      </section>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-3">
+        <Panel
+          title="Profit over time"
+          description={`In ${business.currency}, once your first dataset is processed`}
+          className="lg:col-span-2"
+        >
+          <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-line-strong bg-surface-muted/50 px-6 py-10 text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">
+              <ChartIcon width={24} height={24} />
+            </span>
+            <p className="font-medium">No data yet</p>
+            <p className="max-w-sm text-sm text-fg-muted">
+              {can("manage_datasets")
+                ? "Upload your sales and cost data from Excel or CSV. Your charts and insights will appear here."
+                : "Charts will appear here once someone on your team uploads data."}
+            </p>
+            <span className="badge mt-1 bg-surface-muted text-fg-muted">
+              <UploadIcon width={14} height={14} className="mr-1" />
+              Data uploads are coming soon
+            </span>
+          </div>
+        </Panel>
+
+        <div className="flex flex-col gap-6">
+          <Panel title="Get started">
+            <ol className="flex flex-col gap-4 text-sm">
+              <li>
+                <CheckItem done>Create your business workspace</CheckItem>
+              </li>
+              <li>
+                {can("manage_members") ? (
+                  <Link
+                    href={`${base}/members`}
+                    className="group flex items-center justify-between"
+                  >
+                    <CheckItem done={false}>Invite your team</CheckItem>
+                    <ArrowRightIcon
+                      width={16}
+                      height={16}
+                      className="text-fg-muted transition group-hover:translate-x-0.5 group-hover:text-fg"
+                    />
+                  </Link>
+                ) : (
+                  <CheckItem done={false}>Invite your team</CheckItem>
+                )}
+              </li>
+              <li className="text-fg-muted">
+                <CheckItem done={false}>Upload your first dataset</CheckItem>
+              </li>
+              <li className="text-fg-muted">
+                <CheckItem done={false}>Review your profit report</CheckItem>
+              </li>
+            </ol>
+          </Panel>
+
+          <Panel
+            title="Business details"
+            actions={
+              <Link href={`${base}/settings`} className="link text-sm">
+                {can("manage_business") ? "Edit" : "View"}
+              </Link>
+            }
+          >
+            <dl className="grid grid-cols-2 gap-y-3 text-sm">
+              <dt className="text-fg-muted">Currency</dt>
+              <dd className="text-right font-medium">{business.currency}</dd>
+              <dt className="text-fg-muted">Time zone</dt>
+              <dd className="truncate text-right font-medium">{business.timezone}</dd>
+              <dt className="text-fg-muted">Your role</dt>
+              <dd className="text-right font-medium">{roleLabel(business.role)}</dd>
+            </dl>
+          </Panel>
+        </div>
       </div>
-      {can("manage_members") ? (
-        <Link href={`/b/${business.id}/members`} className="text-sm underline">
-          Invite your team
-        </Link>
-      ) : null}
+
+      <p className="mt-6 flex items-center gap-2 text-xs text-fg-muted">
+        <ReportIcon width={14} height={14} />
+        Figures are calculated only from data you upload. Revenue is never shown as profit.
+      </p>
     </div>
   );
 }

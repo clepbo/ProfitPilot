@@ -1,14 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { auth } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { auth, warmUpApi } from "@/lib/api";
 import { PasswordField } from "./PasswordField";
-import { Field, Notice, PASSWORD_HINT, SubmitButton } from "./ui";
+import { Field, Notice, PASSWORD_HINT, SlowNotice, SubmitButton } from "./ui";
 
 export function SignupForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sentTo, setSentTo] = useState("");
+
+  // Wake the API while the person fills in the form.
+  useEffect(() => warmUpApi(), []);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -36,7 +39,7 @@ export function SignupForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4">
+    <form onSubmit={onSubmit} className="flex flex-col gap-5">
       {error ? <Notice tone="error">{error}</Notice> : null}
       <Field label="Your name" name="full_name" autoComplete="name" maxLength={150} />
       <Field
@@ -57,6 +60,10 @@ export function SignupForm() {
         hint={PASSWORD_HINT}
       />
       <SubmitButton busy={busy}>Create account</SubmitButton>
+      <SlowNotice busy={busy} />
+      <p className="text-center text-xs text-fg-muted">
+        We&apos;ll email you a link to confirm your address.
+      </p>
     </form>
   );
 }

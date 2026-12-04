@@ -1,9 +1,8 @@
 #!/bin/sh
-# Runs once before each deploy (Render preDeployCommand).
-# 1. Migrations run as the schema owner (DATABASE_MIGRATE_URL), because the
-#    application role is deliberately not allowed to change the schema.
-# 2. The application role (DATABASE_URL) is checked: it must not be able to
-#    bypass row-level security. A misconfigured role fails the deploy.
+# Runs once before each deploy where the host has a pre-deploy step (Render
+# preDeployCommand on paid plans). Same steps as a cold start in bin/start.sh:
+# migrate as the schema owner (DATABASE_MIGRATE_URL), check that the app role
+# (DATABASE_URL) cannot bypass row-level security, run the deploy checks.
 set -eu
 
 if [ -z "${DATABASE_MIGRATE_URL:-}" ]; then
@@ -11,6 +10,4 @@ if [ -z "${DATABASE_MIGRATE_URL:-}" ]; then
   exit 1
 fi
 
-DATABASE_URL="$DATABASE_MIGRATE_URL" python manage.py migrate --noinput
-python manage.py check_db_role
-python manage.py check --deploy --fail-level WARNING
+python manage.py startup

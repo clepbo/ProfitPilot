@@ -1,12 +1,12 @@
 import { AccountSettings } from "@/components/auth/AccountSettings";
-import { AuthShell } from "@/components/auth/ui";
+import { SimpleShell } from "@/components/ui/SimpleShell";
 
 export const metadata = { title: "Your account · ProfitPilot" };
 
 export default function AccountPage() {
   return (
-    <AuthShell title="Your account">
+    <SimpleShell title="Your account" description="Your sign-in details and security.">
       <AccountSettings />
-    </AuthShell>
+    </SimpleShell>
   );
 }

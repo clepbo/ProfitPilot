@@ -2,16 +2,19 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { auth } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { auth, warmUpApi } from "@/lib/api";
 import { safeNext } from "@/lib/safe-next";
 import { PasswordField } from "./PasswordField";
-import { Field, Notice, SubmitButton } from "./ui";
+import { Field, Notice, SlowNotice, SubmitButton } from "./ui";
 
 export function LoginForm({ next }: { next?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  // Wake the API while the person types, so Sign in doesn't wait for it.
+  useEffect(() => warmUpApi(), []);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -32,7 +35,7 @@ export function LoginForm({ next }: { next?: string }) {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4">
+    <form onSubmit={onSubmit} className="flex flex-col gap-5">
       {error ? <Notice tone="error">{error}</Notice> : null}
       <Field
         label="Email"
@@ -42,17 +45,20 @@ export function LoginForm({ next }: { next?: string }) {
         required
         maxLength={254}
       />
-      <PasswordField
-        label="Password"
-        name="password"
-        autoComplete="current-password"
-        required
-        maxLength={256}
-      />
+      <div className="flex flex-col gap-2">
+        <PasswordField
+          label="Password"
+          name="password"
+          autoComplete="current-password"
+          required
+          maxLength={256}
+        />
+        <Link href="/forgot-password" className="link self-end text-sm">
+          Forgot your password?
+        </Link>
+      </div>
       <SubmitButton busy={busy}>Sign in</SubmitButton>
-      <Link href="/forgot-password" className="text-sm underline">
-        Forgot your password?
-      </Link>
+      <SlowNotice busy={busy} />
     </form>
   );
 }

@@ -4,7 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { auth, roleLabel, workspaces, type Business, type MyInvitation } from "@/lib/api";
-import { Notice } from "../auth/ui";
+import { Notice, Spinner } from "../auth/ui";
+import { ArrowRightIcon, MailIcon } from "../ui/icons";
+import { Panel } from "../ui/PageHeader";
+import { initials } from "./WorkspaceShell";
 import { BusinessForm } from "./BusinessForm";
 
 type State =
@@ -23,7 +26,12 @@ export function AppHome() {
   const [actionError, setActionError] = useState("");
 
   const load = useCallback(async () => {
-    const me = await auth.me();
+    // All three at once: each request is a round trip to the API.
+    const [me, list, invites] = await Promise.all([
+      auth.me(),
+      workspaces.list(),
+      workspaces.myInvitations(),
+    ]);
     if (!me.ok) {
       if (me.status === 401 || me.status === 403) router.replace("/login?next=/app");
       else setState({ kind: "error", message: me.error });
@@ -33,7 +41,6 @@ export function AppHome() {
       router.replace("/account");
       return;
     }
-    const [list, invites] = await Promise.all([workspaces.list(), workspaces.myInvitations()]);
     if (!list.ok) return setState({ kind: "error", message: list.error });
     if (!invites.ok) return setState({ kind: "error", message: invites.error });
     // ?choose=1 (from the switcher) shows this page even with one business.
@@ -65,7 +72,12 @@ export function AppHome() {
     void load();
   }
 
-  if (state.kind === "loading") return <p className="text-sm opacity-70">Loading…</p>;
+  if (state.kind === "loading")
+    return (
+      <p className="flex items-center gap-3 text-sm text-fg-muted">
+        <Spinner className="h-5 w-5 text-brand-600" /> Loading…
+      </p>
+    );
   if (state.kind === "error") return <Notice tone="error">{state.message}</Notice>;
 
   return (
@@ -73,27 +85,33 @@ export function AppHome() {
       {actionError ? <Notice tone="error">{actionError}</Notice> : null}
       {state.invitations.length > 0 ? (
         <section className="flex flex-col gap-3">
-          <h2 className="text-lg font-semibold">Invitations</h2>
+          <h2 className="font-semibold">Invitations</h2>
           {state.invitations.map((inv) => (
             <div
               key={inv.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 p-3 dark:border-slate-800"
+              className="card flex flex-wrap items-center justify-between gap-4 border-brand-200 p-4 dark:border-brand-900/60"
             >
-              <span className="text-sm">
-                Join <strong>{inv.business_name}</strong> as {roleLabel(inv.role)}
+              <span className="flex items-center gap-3 text-sm">
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">
+                  <MailIcon />
+                </span>
+                <span>
+                  You&apos;re invited to join <strong>{inv.business_name}</strong>
+                  <span className="block text-fg-muted">as {roleLabel(inv.role)}</span>
+                </span>
               </span>
               <span className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => respond(inv, true)}
-                  className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white dark:bg-slate-100 dark:text-slate-900"
+                  className="btn btn-primary"
                 >
                   Accept
                 </button>
                 <button
                   type="button"
                   onClick={() => respond(inv, false)}
-                  className="rounded-md border border-slate-300 px-3 py-1.5 text-sm dark:border-slate-700"
+                  className="btn btn-secondary"
                 >
                   Decline
                 </button>
@@ -104,41 +122,40 @@ export function AppHome() {
       ) : null}
 
       {state.businesses.length > 0 ? (
-        <section className="flex flex-col gap-3">
-          <h2 className="text-lg font-semibold">Your businesses</h2>
-          <ul className="flex flex-col gap-2">
-            {state.businesses.map((biz) => (
-              <li key={biz.id}>
-                <Link
-                  href={`/b/${biz.id}`}
-                  className="flex justify-between rounded-md border border-slate-200 p-3 text-sm hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800"
-                >
-                  <span className="font-medium">{biz.name}</span>
-                  <span className="opacity-70">{roleLabel(biz.role)}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+        <section className="grid gap-4 sm:grid-cols-2">
+          {state.businesses.map((biz) => (
+            <Link
+              key={biz.id}
+              href={`/b/${biz.id}`}
+              className="card group flex items-center gap-4 p-5 transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md"
+            >
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-400 to-brand-700 font-semibold text-white">
+                {initials(biz.name)}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">{biz.name}</span>
+                <span className="block text-sm text-fg-muted">
+                  {roleLabel(biz.role)} · {biz.currency}
+                </span>
+              </span>
+              <ArrowRightIcon className="text-fg-muted transition group-hover:translate-x-0.5 group-hover:text-brand-600" />
+            </Link>
+          ))}
         </section>
       ) : null}
 
-      <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-semibold">
-          {state.businesses.length > 0 ? "Add another business" : "Create your business"}
-        </h2>
-        <p className="text-sm opacity-70">
-          Each business is a separate, private workspace. You become its owner and can invite your
-          team.
-        </p>
-        <BusinessForm
-          submitLabel="Create business"
-          onSubmit={workspaces.create}
-          onSaved={(biz) => router.push(`/b/${biz.id}`)}
-        />
-      </section>
-      <Link href="/account" className="text-sm underline">
-        Your account
-      </Link>
+      <Panel
+        title={state.businesses.length > 0 ? "Add another business" : "Create your business"}
+        description="You become its owner and can invite your team."
+      >
+        <div className="max-w-md">
+          <BusinessForm
+            submitLabel="Create business"
+            onSubmit={workspaces.create}
+            onSaved={(biz) => router.push(`/b/${biz.id}`)}
+          />
+        </div>
+      </Panel>
     </div>
   );
 }
