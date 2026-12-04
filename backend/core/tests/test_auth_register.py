@@ -139,3 +139,11 @@ def test_email_quota_caps_outgoing_mail(client: Client, settings: object) -> Non
     for i in range(3):
         post(client, "/register", {"email": f"u{i}@example.com", "password": PASSWORD})
     assert len(mail.outbox) == 2
+
+
+def test_password_minimum_is_eight_characters(client: Client) -> None:
+    too_short = post(client, "/register", {"email": "a@example.com", "password": "Qz7#mwL"})
+    assert too_short.status_code == 400
+    assert "at least 8" in too_short.json()["detail"]
+    ok = post(client, "/register", {"email": "a@example.com", "password": "Qz7#mwLp"})
+    assert ok.status_code == 202

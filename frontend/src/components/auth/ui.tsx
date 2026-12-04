@@ -91,4 +91,4 @@ export function SubmitButton({
   );
 }
 
-export const PASSWORD_HINT = "At least 12 characters. Avoid common or previously leaked passwords.";
+export const PASSWORD_HINT = "At least 8 characters. Avoid common or previously leaked passwords.";

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { auth } from "@/lib/api";
 import { safeNext } from "@/lib/safe-next";
+import { PasswordField } from "./PasswordField";
 import { Field, Notice, SubmitButton } from "./ui";
 
 export function LoginForm({ next }: { next?: string }) {
@@ -41,10 +42,9 @@ export function LoginForm({ next }: { next?: string }) {
         required
         maxLength={254}
       />
-      <Field
+      <PasswordField
         label="Password"
         name="password"
-        type="password"
         autoComplete="current-password"
         required
         maxLength={256}

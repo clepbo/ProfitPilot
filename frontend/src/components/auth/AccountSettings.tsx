@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { auth, type ApiResult, type Message, type User } from "@/lib/api";
+import { PasswordField } from "./PasswordField";
 import { Field, Notice, PASSWORD_HINT, SubmitButton } from "./ui";
 
 /**
@@ -68,21 +69,19 @@ export function AccountSettings() {
               )
             }
           >
-            <Field
+            <PasswordField
               label="Current password"
               name="current_password"
-              type="password"
               autoComplete="current-password"
               required
               maxLength={256}
             />
-            <Field
+            <PasswordField
               label="New password"
               name="new_password"
-              type="password"
               autoComplete="new-password"
               required
-              minLength={12}
+              minLength={8}
               maxLength={256}
               hint={PASSWORD_HINT}
             />
@@ -103,10 +102,9 @@ export function AccountSettings() {
               required
               maxLength={254}
             />
-            <Field
+            <PasswordField
               label="Current password"
               name="current_password"
-              type="password"
               autoComplete="current-password"
               required
               maxLength={256}
@@ -125,10 +123,9 @@ export function AccountSettings() {
                 return result;
               }}
             >
-              <Field
+              <PasswordField
                 label="Current password"
                 name="current_password"
-                type="password"
                 autoComplete="current-password"
                 required
                 maxLength={256}
