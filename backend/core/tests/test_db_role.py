@@ -4,6 +4,7 @@ from django.db import connection
 
 
 @pytest.mark.django_db
+@pytest.mark.db_superuser
 def test_check_db_role_rejects_roles_that_bypass_rls() -> None:
     with connection.cursor() as cursor:
         cursor.execute("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user")
@@ -15,6 +16,7 @@ def test_check_db_role_rejects_roles_that_bypass_rls() -> None:
 
 
 @pytest.mark.django_db
+@pytest.mark.db_superuser
 def test_check_db_role_accepts_restricted_role() -> None:
     with connection.cursor() as cursor:
         cursor.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")

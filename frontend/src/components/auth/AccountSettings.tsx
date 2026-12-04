@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { auth, type ApiResult, type Message, type User } from "@/lib/api";
@@ -52,9 +53,16 @@ export function AccountSettings() {
             You asked us to delete this account. We&apos;ll process it within 30 days.
           </Notice>
         ) : null}
-        <button type="button" onClick={signOut} className="self-start text-sm underline">
-          Sign out
-        </button>
+        <div className="flex gap-4">
+          {user.email_verified ? (
+            <Link href="/app" className="text-sm underline">
+              Your businesses
+            </Link>
+          ) : null}
+          <button type="button" onClick={signOut} className="text-sm underline">
+            Sign out
+          </button>
+        </div>
       </section>
 
       {user.email_verified ? (

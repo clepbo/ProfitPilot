@@ -16,6 +16,7 @@ dependencies = [
   "pandas>=2.2",
   "openpyxl>=3.1",
   "argon2-cffi>=23.1",
+  "tzdata>=2025.2",
 ]
 
 [dependency-groups]
@@ -49,7 +50,7 @@ ignore = []
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101", "S105", "S106"]
-"**/migrations/**" = ["RUF012", "E501"]
+"**/migrations/**" = ["RUF012", "E501", "S608"]
 
 [tool.mypy]
 python_version = "3.13"
@@ -68,3 +69,6 @@ django_settings_module = "config.settings"
 DJANGO_SETTINGS_MODULE = "config.settings"
 python_files = ["test_*.py"]
 addopts = "-ra --strict-markers"
+markers = [
+  "db_superuser: run as the connecting (possibly superuser) role instead of the restricted test role",
+]

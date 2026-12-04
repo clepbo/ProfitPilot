@@ -17,6 +17,6 @@ describe("safeNext", () => {
     "javascript:alert(1)",
     "/\u0000x",
   ])("falls back for %s", (input) => {
-    expect(safeNext(input)).toBe("/account");
+    expect(safeNext(input)).toBe("/app");
   });
 });

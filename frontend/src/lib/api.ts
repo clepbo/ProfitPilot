@@ -19,6 +19,10 @@ const FIELD_LABELS: Record<string, string> = {
   current_password: "Current password",
   full_name: "Name",
   token: "Link",
+  name: "Name",
+  currency: "Currency",
+  timezone: "Time zone",
+  role: "Role",
 };
 
 type ValidationItem = { loc?: unknown[]; msg?: string };
@@ -49,7 +53,7 @@ async function csrfToken(fetchImpl: typeof fetch): Promise<string> {
 
 export async function apiRequest<T>(
   path: string,
-  options: { method?: "GET" | "POST"; body?: unknown } = {},
+  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
   fetchImpl: typeof fetch = fetch,
 ): Promise<ApiResult<T>> {
   const method = options.method ?? "GET";
@@ -126,4 +130,109 @@ export const auth = {
       method: "POST",
       body: { current_password },
     }),
+};
+
+// --- Business workspaces ---------------------------------------------------------
+
+export type Role = "owner" | "manager" | "analyst" | "viewer";
+
+export const ROLES: { value: Role; label: string; description: string }[] = [
+  { value: "owner", label: "Owner", description: "Manages the business, data, reports and team" },
+  { value: "manager", label: "Manager", description: "Views and runs reports" },
+  {
+    value: "analyst",
+    label: "Analyst",
+    description: "Uploads data, manages datasets, runs reports",
+  },
+  { value: "viewer", label: "Viewer", description: "Views dashboards and reports" },
+];
+
+export function roleLabel(role: string): string {
+  return ROLES.find((r) => r.value === role)?.label ?? role;
+}
+
+export type Business = {
+  id: string;
+  name: string;
+  currency: string;
+  timezone: string;
+  role: Role;
+  permissions: string[];
+};
+
+export type Member = {
+  id: number;
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: Role;
+  joined_at: string;
+  is_you: boolean;
+};
+
+export type Invitation = {
+  id: number;
+  email: string;
+  role: Role;
+  created_at: string;
+  expires_at: string;
+  expired: boolean;
+};
+
+export type CreatedInvitation = Invitation & { invite_link: string };
+
+export type MyInvitation = {
+  id: number;
+  business_id: string;
+  business_name: string;
+  role: Role;
+  expires_at: string;
+};
+
+export type AuditEvent = {
+  id: number;
+  action: string;
+  actor_id: string | null;
+  actor_name: string;
+  target: string;
+  data: Record<string, unknown>;
+  at: string;
+};
+
+export type BusinessFields = { name: string; currency: string; timezone: string };
+
+const b = (id: string, rest = "") => `/api/b/${encodeURIComponent(id)}${rest}`;
+
+export const workspaces = {
+  list: () => apiRequest<Business[]>("/api/businesses"),
+  create: (body: BusinessFields) =>
+    apiRequest<Business>("/api/businesses", { method: "POST", body }),
+  get: (id: string) => apiRequest<Business>(b(id)),
+  update: (id: string, body: Partial<BusinessFields>) =>
+    apiRequest<Business>(b(id), { method: "PATCH", body }),
+  members: (id: string) =>
+    apiRequest<{ members: Member[]; invitations: Invitation[] }>(b(id, "/members")),
+  changeRole: (id: string, memberId: number, role: Role) =>
+    apiRequest<Member>(b(id, `/members/${memberId}`), { method: "PATCH", body: { role } }),
+  removeMember: (id: string, memberId: number) =>
+    apiRequest<null>(b(id, `/members/${memberId}`), { method: "DELETE" }),
+  invite: (id: string, email: string, role: Role) =>
+    apiRequest<CreatedInvitation>(b(id, "/invitations"), {
+      method: "POST",
+      body: { email, role },
+    }),
+  resendInvite: (id: string, invitationId: number) =>
+    apiRequest<CreatedInvitation>(b(id, `/invitations/${invitationId}/resend`), {
+      method: "POST",
+    }),
+  revokeInvite: (id: string, invitationId: number) =>
+    apiRequest<null>(b(id, `/invitations/${invitationId}`), { method: "DELETE" }),
+  audit: (id: string) => apiRequest<AuditEvent[]>(b(id, "/audit")),
+  myInvitations: () => apiRequest<MyInvitation[]>("/api/invitations"),
+  acceptToken: (token: string) =>
+    apiRequest<Business>("/api/invitations/accept", { method: "POST", body: { token } }),
+  accept: (invitationId: number) =>
+    apiRequest<Business>(`/api/invitations/${invitationId}/accept`, { method: "POST" }),
+  decline: (invitationId: number) =>
+    apiRequest<Message>(`/api/invitations/${invitationId}/decline`, { method: "POST" }),
 };
