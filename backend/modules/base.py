@@ -1,18 +1,45 @@
 """The contract every industry module implements, and the registry."""
 
 from dataclasses import dataclass, field
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
+
+# How a field's values are read and checked during validation (M4):
+#   id        identifier text, compared without surrounding spaces
+#   text      free text, never checked beyond "required"
+#   category  text grouped into categories; spelling variants are reported
+#   number    a number; text such as "350,000" or "₦350,000" is read with a notice
+#   date      a calendar date (a time of day is allowed and kept)
+#   datetime  a date with an optional time of day
+FieldType = Literal["id", "text", "category", "number", "date", "datetime"]
+Severity = Literal["error", "warning"]
 
 
 @dataclass(frozen=True)
 class FieldSpec:
     """One column a module's table expects. `synonyms` are other headers that
-    businesses commonly use for it (e.g. "Transaction_Date" for "order_datetime")."""
+    businesses commonly use for it (e.g. "Transaction_Date" for "order_datetime").
+
+    `required` means the column must be mapped and every row must have a value.
+    The other attributes drive the generic validation checks (core/validation).
+    """
 
     key: str
     label: str
     required: bool = False
     synonyms: tuple[str, ...] = ()
+    type: FieldType = "text"
+    # Smallest allowed value for numbers; `positive` also rules out zero.
+    min_value: float | None = None
+    positive: bool = False
+    # "table.field" this value must exist in, e.g. "orders.order_id".
+    references: str = ""
+    reference_severity: Severity = "error"
+    # A blank optional value is fine; say why it still matters (a warning)...
+    blank_warning: str = ""
+    # ...or note how blanks are counted (no issue, a line in the summary).
+    blank_note: str = ""
+    # Category spellings that mean the same thing, e.g. ("drinks", "beverages").
+    equivalents: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -25,6 +52,13 @@ class TableSpec:
     description: str = ""
     synonyms: tuple[str, ...] = ()
     fields: tuple[FieldSpec, ...] = field(default_factory=tuple)
+    # The module can't work without this table, so mapping requires a sheet for it.
+    required: bool = False
+    # Fields that identify one row; two rows with the same values are duplicates.
+    unique: tuple[str, ...] = ()
+
+    def get_field(self, key: str) -> FieldSpec | None:
+        return next((f for f in self.fields if f.key == key), None)
 
 
 @runtime_checkable
@@ -46,7 +80,8 @@ class IndustryModule(Protocol):
 
     def dataset_tables(self) -> tuple[TableSpec, ...]:
         """The tables a business uploads for this module, with column synonyms.
-        The platform uses them to guess which sheet holds which table."""
+        The platform uses them to guess which sheet holds which table, to build
+        the mapping screen and to validate the data."""
         ...
 
 

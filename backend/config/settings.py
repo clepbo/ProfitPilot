@@ -292,6 +292,9 @@ if JOB_RUNNER not in {"celery", "thread"}:
     raise ImproperlyConfigured("JOB_RUNNER must be 'celery' or 'thread'")
 # Files whose upload was started but never finished are deleted after this.
 UPLOAD_PENDING_TTL_HOURS = env.int("UPLOAD_PENDING_TTL_HOURS", default=24)
+# Rows one validation reads into memory (about 1.3 KB each), across every
+# mapped sheet. Keeps a data check inside a small instance's memory.
+VALIDATION_MAX_ROWS = env.int("VALIDATION_MAX_ROWS", default=150_000)
 
 # --- Redis / Celery / cache -------------------------------------------------
 

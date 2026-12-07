@@ -38,6 +38,8 @@ BODY = {
     "role": "owner",
     "token": "x",
     "size": 10,
+    "sheets": [],
+    "exclude_error_rows": True,
 }
 
 
