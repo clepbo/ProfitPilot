@@ -41,7 +41,7 @@ dev = [
 package = false
 # Ignore releases newer than this date: a freshly published (possibly
 # compromised) version never lands automatically. Move it forward on purpose.
-exclude-newer = "2026-11-20T00:00:00Z"
+exclude-newer = "2026-11-30T00:00:00Z"
 
 [tool.ruff]
 line-length = 100
