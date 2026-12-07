@@ -77,6 +77,7 @@ def mapping_view(upload: DataUpload) -> dict[str, Any]:
     module = module_of(upload)
     sheets = mapping.sheets_of(current_files(upload))
     entries = mapping.suggest(module, sheets, upload.mapping, _saved(module.key))
+    found = mapping.problems(module, sheets, entries)
     return {
         "can_edit": upload.stage in MAPPABLE_STAGES,
         "tables": [
@@ -116,7 +117,8 @@ def mapping_view(upload: DataUpload) -> dict[str, Any]:
             for s in sheets
         ],
         "entries": entries,
-        "problems": mapping.problems(module, sheets, entries),
+        "problems": found,
+        "recognised": mapping.recognised(entries, found),
     }
 
 
@@ -251,7 +253,12 @@ def can_retry(upload: DataUpload, run: ValidationRun | None, job: Job | None) ->
     return False
 
 
-def confirm(upload: DataUpload, actor_id: uuid.UUID, exclude_error_rows: bool) -> ValidationRun:
+def confirm(
+    upload: DataUpload,
+    actor_id: uuid.UUID,
+    exclude_error_rows: bool,
+    merge_categories: list[str] | None = None,
+) -> ValidationRun:
     """The person accepts the warnings (issue #34). Rows with errors block
     processing unless they choose to leave them out, which is recorded.
     `upload` must be locked."""
@@ -269,11 +276,27 @@ def confirm(upload: DataUpload, actor_id: uuid.UUID, exclude_error_rows: bool) -
         )
     if totals.get("received", 0) - (errors if exclude_error_rows else 0) <= 0:
         raise UploadError("There are no rows left to process.")
+    groups = {g["id"]: g for g in run.summary.get("category_groups", [])}
+    unknown = set(merge_categories or []) - set(groups)
+    if unknown:
+        raise UploadError("Those categories aren't part of this data check.", 422)
+    merges = [
+        {
+            "id": g["id"],
+            "table": g["table"],
+            "field": g["field"],
+            "into": g["preferred"],
+            "from": [v["text"] for v in g["variants"] if v["text"] != g["preferred"]],
+        }
+        for gid in dict.fromkeys(merge_categories or [])
+        for g in [groups[gid]]
+    ]
     now = timezone.now()
     run.confirmed_at = now
     run.confirmed_by_id = actor_id
     run.exclude_error_rows = bool(errors and exclude_error_rows)
-    run.save(update_fields=["confirmed_at", "confirmed_by_id", "exclude_error_rows"])
+    run.decisions = {"merge_categories": merges}
+    run.save(update_fields=["confirmed_at", "confirmed_by_id", "exclude_error_rows", "decisions"])
     upload.stage = UploadStage.CONFIRMED
     upload.updated_at = now
     upload.save(update_fields=["stage", "updated_at"])
@@ -287,6 +310,7 @@ def confirm(upload: DataUpload, actor_id: uuid.UUID, exclude_error_rows: bool) -
             "warnings": totals.get("warnings", 0),
             "errors": errors,
             "excluded_error_rows": run.exclude_error_rows,
+            "merged_categories": len(merges),
         },
     )
     return run

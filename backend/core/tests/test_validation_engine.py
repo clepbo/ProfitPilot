@@ -267,3 +267,23 @@ def test_saved_mapping_is_reused_for_the_same_layout() -> None:
     assert entry["source"] == "saved"
     assert entry["columns"]["Approved_By"] == "description"
     assert entry["columns"]["amount"] is None  # the saved mapping skipped it
+
+
+def test_category_groups_list_every_spelling(messy: engine.Result) -> None:
+    groups = [g for g in messy.summary["category_groups"] if g["table"] == "products"]
+    assert len(groups) == 1
+    group = groups[0]
+    assert group["preferred"] == "Drinks"
+    assert {v["text"] for v in group["variants"]} == {"Drinks", "drinks", "Beverages"}
+    assert sum(v["count"] for v in group["variants"]) == 6
+
+
+def test_recognised_only_when_everything_is_confidently_matched() -> None:
+    file = SimpleNamespace(
+        id="f1", original_name="m.xlsx", inspection=_inspected("restaurant_sample_messy.xlsx")
+    )
+    sheets = mapping.sheets_of([file])
+    entries = mapping.suggest(restaurant, sheets, None, {})
+    assert mapping.recognised(entries, mapping.problems(restaurant, sheets, entries))
+    entries[1]["level"] = "medium"
+    assert not mapping.recognised(entries, [])

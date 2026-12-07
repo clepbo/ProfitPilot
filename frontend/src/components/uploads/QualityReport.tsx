@@ -4,16 +4,18 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
   validation as api,
+  type CategoryGroup,
   type IssueFilters,
-  type IssueGroup,
   type QualitySummary,
   type Validation,
   type ValidationIssue,
 } from "@/lib/api";
 import { Notice, Spinner } from "../auth/ui";
+import { CheckIcon } from "../ui/icons";
 import { Panel } from "../ui/PageHeader";
 import { TONE_CLASSES } from "./labels";
 import { SEVERITY_LABEL } from "./mapping";
+import { buildCards, handled, percent } from "./quality";
 
 const POLL_MS = 2000;
 
@@ -119,7 +121,7 @@ export function QualityReport({
               </button>
             ) : null}
             <Link href={mappingLink} className="btn btn-secondary btn-sm">
-              Change mapping
+              Change column matches
             </Link>
           </div>
         </div>
@@ -130,25 +132,214 @@ export function QualityReport({
   return (
     <div className="flex flex-col gap-6">
       {error ? <Notice tone="error">{error}</Notice> : null}
-      <SummaryPanel summary={summary} mappingLink={mappingLink} editable={!state.confirmed_at} />
-      <ActionsPanel
-        groups={summary.groups}
-        onShow={(group) => setFilters({ table: group.table, code: group.code, field: group.field })}
-      />
-      <ConfirmPanel
-        state={state}
-        summary={summary}
-        onConfirm={(exclude) => void act(() => api.confirm(businessId, uploadId, exclude))}
-      />
-      <IssuesPanel
+      <DataCheck
         businessId={businessId}
         uploadId={uploadId}
-        runId={state.run_id}
+        state={state}
         summary={summary}
-        filters={filters}
-        onFilters={setFilters}
+        mappingLink={mappingLink}
+        onConfirm={(exclude, merges) =>
+          void act(() => api.confirm(businessId, uploadId, exclude, merges))
+        }
       />
+      <details className="group">
+        <summary className="cursor-pointer text-sm font-medium text-fg-muted hover:text-fg">
+          See full details: every table, column and row we checked
+        </summary>
+        <div className="mt-4 flex flex-col gap-6">
+          <SummaryPanel summary={summary} />
+          <IssuesPanel
+            businessId={businessId}
+            uploadId={uploadId}
+            runId={state.run_id}
+            summary={summary}
+            filters={filters}
+            onFilters={setFilters}
+          />
+        </div>
+      </details>
     </div>
+  );
+}
+
+function DataCheck({
+  businessId,
+  uploadId,
+  state,
+  summary,
+  mappingLink,
+  onConfirm,
+}: {
+  businessId: string;
+  uploadId: string;
+  state: Validation;
+  summary: QualitySummary;
+  mappingLink: string;
+  onConfirm: (excludeErrorRows: boolean, mergeCategories: string[]) => void;
+}) {
+  const { cards, more } = buildCards(summary);
+  const done = handled(summary);
+  const [merge, setMerge] = useState<Record<string, boolean>>({});
+  const { errors, received } = summary.totals;
+  const confirmed = Boolean(state.confirmed_at);
+  const ready = cards.length === 0;
+  const merges = (summary.category_groups ?? [])
+    .filter((g) => merge[g.id] ?? true)
+    .map((g) => g.id);
+
+  return (
+    <section className="card overflow-hidden">
+      <div className="flex flex-wrap items-start gap-4 px-5 py-5 sm:px-6">
+        <span
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+            ready || confirmed
+              ? "bg-brand-600 text-white"
+              : "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-200"
+          }`}
+          aria-hidden="true"
+        >
+          {ready || confirmed ? (
+            <CheckIcon width={20} height={20} strokeWidth={3} />
+          ) : (
+            <span className="text-lg font-bold">!</span>
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-semibold">
+            {confirmed
+              ? "Confirmed and ready for your reports"
+              : ready
+                ? "Your data is ready"
+                : `Almost ready: ${cards.length + more} ${cards.length + more === 1 ? "thing" : "things"} to look at`}
+          </h2>
+          <p className="text-sm text-fg-muted">
+            We checked {received.toLocaleString()} records. Your files weren&apos;t changed.
+          </p>
+        </div>
+        {!confirmed ? (
+          <Link href={mappingLink} className="link text-sm">
+            Change column matches
+          </Link>
+        ) : null}
+      </div>
+
+      {cards.length ? (
+        <ul className="flex flex-col gap-3 border-t border-line px-5 py-5 sm:px-6">
+          {cards.map((card) => (
+            <li key={card.key} className="rounded-xl border border-line px-4 py-3 text-sm">
+              {card.kind === "categories" ? (
+                <CategoryCard
+                  group={card.group}
+                  checked={merge[card.group.id] ?? true}
+                  disabled={confirmed}
+                  onChange={(value) => setMerge((m) => ({ ...m, [card.group.id]: value }))}
+                />
+              ) : (
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium">
+                      <span
+                        className={`mr-2 inline-block h-2 w-2 rounded-full align-middle ${
+                          card.kind === "errors" ? "bg-red-500" : "bg-amber-500"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      {card.title}
+                    </p>
+                    <p className="mt-0.5 text-fg-muted">
+                      {card.kind === "errors" ? card.reasons.join(" · ") : card.body}
+                    </p>
+                  </div>
+                  <a
+                    className="btn btn-ghost btn-sm"
+                    href={api.issuesCsvUrl(businessId, uploadId, card.download)}
+                    download
+                  >
+                    Download the rows
+                  </a>
+                </div>
+              )}
+            </li>
+          ))}
+          {more ? (
+            <li className="text-sm text-fg-muted">
+              And {more} more, listed in the full details below.
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+
+      {done.length ? (
+        <div className="border-t border-line px-5 py-4 text-sm sm:px-6">
+          <p className="text-fg-muted">
+            <span className="font-medium text-fg">Handled for you:</span> {done.join("; ")}.
+          </p>
+        </div>
+      ) : null}
+
+      <div className="border-t border-line bg-surface-muted/50 px-5 py-4 sm:px-6">
+        {confirmed ? (
+          <p className="text-sm text-fg-muted">
+            Confirmed{state.confirmed_by_name ? ` by ${state.confirmed_by_name}` : ""} on{" "}
+            {new Date(state.confirmed_at ?? "").toLocaleString()}.
+            {state.exclude_error_rows
+              ? ` ${errors.toLocaleString()} rows that couldn't be used are left out.`
+              : ""}
+          </p>
+        ) : state.stage === "validated" ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onConfirm(errors > 0, merges)}
+            >
+              {errors ? "Leave them out and continue" : "Continue"}
+            </button>
+            {errors ? (
+              <span className="text-fg-muted">
+                We&apos;ll leave out {errors.toLocaleString()} {errors === 1 ? "row" : "rows"} (
+                {percent(errors, received)}). Or fix your file and upload it again with{" "}
+                <strong>Replace</strong> under Files.
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+function CategoryCard({
+  group,
+  checked,
+  disabled,
+  onChange,
+}: {
+  group: CategoryGroup;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const others = group.variants.filter((v) => v.text !== group.preferred).map((v) => v.text);
+  return (
+    <label className="flex items-start gap-3">
+      <input
+        type="checkbox"
+        className="mt-1 h-4 w-4 accent-brand-600"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className="min-w-0">
+        <span className="block font-medium">
+          Treat {others.map((o) => `“${o}”`).join(" and ")} as “{group.preferred}”
+        </span>
+        <span className="block text-fg-muted">
+          They look like the same {group.field_label.toLowerCase()} in{" "}
+          {group.table_label.toLowerCase()}, spelled differently. Untick to keep them separate.
+        </span>
+      </span>
+    </label>
   );
 }
 
@@ -163,28 +354,13 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: str
   );
 }
 
-function SummaryPanel({
-  summary,
-  mappingLink,
-  editable,
-}: {
-  summary: QualitySummary;
-  mappingLink: string;
-  editable: boolean;
-}) {
+function SummaryPanel({ summary }: { summary: QualitySummary }) {
   const { totals } = summary;
   const unmatched = summary.tables.filter((t) => t.unmatched_columns.length);
   return (
     <Panel
       title="Data quality"
       description="What we found when we checked every row. Nothing in your files was changed or removed."
-      actions={
-        editable ? (
-          <Link href={mappingLink} className="btn btn-secondary btn-sm">
-            Change mapping
-          </Link>
-        ) : undefined
-      }
     >
       <div className="flex flex-col gap-6">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -295,53 +471,6 @@ function SeverityBadge({ severity }: { severity: "error" | "warning" }) {
       ? TONE_CLASSES.error
       : "bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200";
   return <span className={`badge shrink-0 ${tone}`}>{SEVERITY_LABEL[severity]}</span>;
-}
-
-function ActionsPanel({
-  groups,
-  onShow,
-}: {
-  groups: IssueGroup[];
-  onShow: (group: IssueGroup) => void;
-}) {
-  if (!groups.length)
-    return (
-      <Panel title="Recommended actions">
-        <Notice tone="success">No problems found. Your data is ready.</Notice>
-      </Panel>
-    );
-  return (
-    <Panel
-      title="Recommended actions"
-      description="Most important first. Fix them in your file and upload it again with Replace, or continue if they're acceptable."
-    >
-      <ul className="-my-3 divide-y divide-line">
-        {groups.map((g) => (
-          <li
-            key={`${g.table}:${g.field}:${g.code}`}
-            className="flex flex-wrap items-start gap-3 py-3 text-sm"
-          >
-            <SeverityBadge severity={g.severity} />
-            <span className="min-w-0 flex-1">
-              <span className="block font-medium">{g.action}</span>
-              <span className="block text-fg-muted">
-                {g.table_label}
-                {g.field_label ? ` · ${g.field_label}` : ""} ·{" "}
-                {g.samples.length
-                  ? `${g.count.toLocaleString()} ${g.count === 1 ? "row" : "rows"}, e.g. ${g.samples
-                      .map((s) => `${s.sheet} row ${s.row}`)
-                      .join(", ")}`
-                  : `${g.count.toLocaleString()} ${g.count === 1 ? "column" : "columns"}`}
-              </span>
-            </span>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onShow(g)}>
-              Show
-            </button>
-          </li>
-        ))}
-      </ul>
-    </Panel>
-  );
 }
 
 function IssuesPanel({
@@ -510,80 +639,6 @@ function IssuesPanel({
             include every row.
           </p>
         ) : null}
-      </div>
-    </Panel>
-  );
-}
-
-function ConfirmPanel({
-  state,
-  summary,
-  onConfirm,
-}: {
-  state: Validation;
-  summary: QualitySummary;
-  onConfirm: (excludeErrorRows: boolean) => void;
-}) {
-  const [exclude, setExclude] = useState(false);
-  const { errors, warnings, received } = summary.totals;
-
-  if (state.confirmed_at)
-    return (
-      <Notice tone="success">
-        Confirmed{state.confirmed_by_name ? ` by ${state.confirmed_by_name}` : ""} on{" "}
-        {new Date(state.confirmed_at).toLocaleString()}.{" "}
-        {state.exclude_error_rows
-          ? `${errors.toLocaleString()} rows that need correction will be left out of the reports. `
-          : ""}
-        The data is ready for processing.
-      </Notice>
-    );
-  if (state.stage !== "validated") return null;
-
-  const canContinue = !errors || exclude;
-  return (
-    <Panel title="Continue">
-      <div className="flex flex-col gap-4 text-sm">
-        {errors ? (
-          <>
-            <p>
-              <span className="font-semibold text-red-600 dark:text-red-300">
-                {errors.toLocaleString()} {errors === 1 ? "row needs" : "rows need"} correction.
-              </span>{" "}
-              The best fix is to correct your file and upload it again with Replace (above); we
-              check it again automatically once you confirm the mapping.
-            </p>
-            <label className="flex items-start gap-2.5">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 accent-brand-600"
-                checked={exclude}
-                onChange={(e) => setExclude(e.target.checked)}
-              />
-              <span>
-                Leave out the {errors.toLocaleString()} {errors === 1 ? "row" : "rows"} that need
-                correction and continue with the other {(received - errors).toLocaleString()}. This
-                is recorded and shown with your reports.
-              </span>
-            </label>
-          </>
-        ) : (
-          <p>
-            {warnings
-              ? `${warnings.toLocaleString()} ${warnings === 1 ? "row has" : "rows have"} warnings. Check them above; if they're acceptable, continue.`
-              : "Every row passed the checks."}
-          </p>
-        )}
-        <div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!canContinue}
-            onClick={() => onConfirm(exclude)}
-          >
-            {warnings ? "Accept warnings and continue" : "Continue"}
-          </button>
-        </div>
       </div>
     </Panel>
   );

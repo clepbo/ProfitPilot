@@ -7,17 +7,20 @@ the raw files.
     GET  /b/{id}/uploads/{uid}/validation          job progress and quality summary
     POST /b/{id}/uploads/{uid}/validation          run validation again (after a failure)
     GET  /b/{id}/uploads/{uid}/validation/issues   row-level issues, filtered and paged
+    GET  /b/{id}/uploads/{uid}/validation/issues.csv  the same as a spreadsheet to fix from
     POST /b/{id}/uploads/{uid}/confirm             accept warnings, ready for processing
 
 No `from __future__ import annotations` here (see core/workspaces/api.py).
 """
 
+import csv
 import math
 import uuid
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from django.db import transaction
-from django.http import HttpRequest
+from django.db.models import QuerySet
+from django.http import HttpRequest, HttpResponse
 from ninja import Query, Router, Schema
 from ninja.errors import HttpError
 from pydantic import Field
@@ -26,6 +29,7 @@ from core.accounts import ratelimit
 from core.accounts.security import verified_user
 from core.models import DataUpload, User, ValidationIssue
 from core.uploads.api import UPLOAD_NOT_FOUND, _job_out, _names
+from core.uploads.safety import neutralize_formula
 from core.uploads.service import UploadError
 from core.validation import service
 from core.validation.schemas import (
@@ -86,6 +90,7 @@ def _validation_out(upload: DataUpload) -> ValidationOut:
         confirmed_at=run.confirmed_at if run else None,
         confirmed_by_name=confirmed_by,
         exclude_error_rows=bool(run and run.exclude_error_rows),
+        decisions=(run.decisions if run else {}) or {},
     )
 
 
@@ -147,6 +152,18 @@ class IssueFilters(Schema):
     page: int = Field(default=1, ge=1, le=10_000)
 
 
+def _filtered(query: QuerySet[ValidationIssue], filters: IssueFilters) -> Any:
+    if filters.table:
+        query = query.filter(table=filters.table)
+    if filters.severity:
+        query = query.filter(severity=filters.severity)
+    if filters.code:
+        query = query.filter(code=filters.code)
+    if filters.field is not None:
+        query = query.filter(field=filters.field)
+    return query
+
+
 @router.get("/b/{business_id}/uploads/{upload_id}/validation/issues", response=IssuePageOut)
 @workspace(Perm.MANAGE_DATASETS)
 def list_issues(
@@ -158,15 +175,7 @@ def list_issues(
     run = service.latest_run(_upload(upload_id))
     if run is None:
         return IssuePageOut(issues=[], total=0, page=1, pages=1)
-    query = ValidationIssue.objects.filter(run=run)
-    if filters.table:
-        query = query.filter(table=filters.table)
-    if filters.severity:
-        query = query.filter(severity=filters.severity)
-    if filters.code:
-        query = query.filter(code=filters.code)
-    if filters.field is not None:
-        query = query.filter(field=filters.field)
+    query = _filtered(ValidationIssue.objects.filter(run=run), filters)
     total = query.count()
     pages = max(1, math.ceil(total / ISSUES_PER_PAGE))
     page = min(filters.page, pages)
@@ -195,6 +204,52 @@ def list_issues(
     )
 
 
+CSV_HEADER = ["Table", "Sheet", "Row", "Column", "Value", "Problem", "How to fix", "Severity"]
+
+
+@router.get("/b/{business_id}/uploads/{upload_id}/validation/issues.csv")
+@workspace(Perm.MANAGE_DATASETS)
+def download_issues(
+    request: HttpRequest,
+    business_id: uuid.UUID,
+    upload_id: uuid.UUID,
+    filters: Query[IssueFilters],
+) -> HttpResponse:
+    """The rows to fix, for opening next to the file in Excel. Every text
+    cell is formula-neutralised, since it quotes the uploaded data."""
+    upload = _upload(upload_id)
+    run = service.latest_run(upload)
+    module = service.module_of(upload)
+    labels = {t.key: t.label for t in module.dataset_tables()}
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = 'attachment; filename="rows-to-fix.csv"'
+    response["Cache-Control"] = "no-store"
+    response.write("\ufeff")  # so Excel reads the file as UTF-8
+    writer = csv.writer(response)
+    writer.writerow(CSV_HEADER)
+    if run is None:
+        return response
+    for i in _filtered(ValidationIssue.objects.filter(run=run), filters).order_by(
+        "table", "sheet", "row", "id"
+    ):
+        writer.writerow(
+            [
+                neutralize_formula(value)
+                for value in (
+                    labels.get(i.table, i.table),
+                    i.sheet,
+                    i.row if i.row is not None else "",
+                    i.column,
+                    i.value,
+                    i.message,
+                    i.suggestion,
+                    "Needs correction" if i.severity == "error" else "Warning",
+                )
+            ]
+        )
+    return response
+
+
 @router.post("/b/{business_id}/uploads/{upload_id}/confirm", response=ValidationOut)
 @workspace(Perm.MANAGE_DATASETS)
 def confirm_upload(
@@ -203,7 +258,9 @@ def confirm_upload(
     with transaction.atomic():
         upload = _upload(upload_id, lock=True)
         try:
-            service.confirm(upload, _user(request).pk, payload.exclude_error_rows)
+            service.confirm(
+                upload, _user(request).pk, payload.exclude_error_rows, payload.merge_categories
+            )
         except UploadError as exc:
             _raise(exc)
     return _validation_out(upload)

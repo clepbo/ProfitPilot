@@ -38,6 +38,12 @@ def _match_columns(table: TableSpec, columns: list[str]) -> dict[str, str]:
     return matched
 
 
+def name_matches(table: TableSpec, sheet_name: str) -> bool:
+    """The sheet (or CSV file) is named like the table, e.g. "Order items"."""
+    sheet = normalize(sheet_name)
+    return sheet in {normalize(n) for n in (table.key, table.label, *table.synonyms)}
+
+
 def _score(table: TableSpec, sheet_name: str, columns: list[str]) -> tuple[float, dict[str, str]]:
     matched = _match_columns(table, columns)
     weights = {f.key: (2 if f.required else 1) for f in table.fields}

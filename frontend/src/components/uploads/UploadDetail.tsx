@@ -12,11 +12,12 @@ import {
   type UploadDetail as Upload,
 } from "@/lib/api";
 import { Notice, Spinner } from "../auth/ui";
-import { ReportIcon, UploadIcon } from "../ui/icons";
+import { UploadIcon } from "../ui/icons";
 import { PageHeader, Panel } from "../ui/PageHeader";
 import { useWorkspace } from "../workspace/WorkspaceShell";
 import { ACCEPT, FILE_STATUS, isBusy, precheck, TONE_CLASSES } from "./labels";
 import { SheetPreview } from "./SheetPreview";
+import { MatchPanel } from "./MatchPanel";
 import { QualityReport } from "./QualityReport";
 import { StageTracker } from "./StageTracker";
 import { StorageMeter } from "./UploadsPage";
@@ -45,10 +46,10 @@ export function UploadDetail() {
     const result = await uploads.get(business.id, uploadId);
     if (result.ok) {
       setUpload(result.data);
-      setPreviewId((current) => {
-        if (current && result.data.files.some((f) => f.id === current)) return current;
-        return result.data.files.find((f) => f.status === "inspected")?.id ?? null;
-      });
+      // The preview opens only when asked for; most people never need it.
+      setPreviewId((current) =>
+        current && result.data.files.some((f) => f.id === current) ? current : null,
+      );
     } else if (result.status === 404) setNotFound(true);
     else setError(result.error);
   }, [business.id, uploadId]);
@@ -163,6 +164,10 @@ export function UploadDetail() {
 
         {error ? <Notice tone="error">{error}</Notice> : null}
 
+        {upload.stage === "inspected" ? (
+          <MatchPanel businessId={business.id} uploadId={upload.id} onConfirmed={load} />
+        ) : null}
+
         {CHECKED_STAGES.has(upload.stage) ? (
           <QualityReport businessId={business.id} uploadId={upload.id} onStageChange={load} />
         ) : null}
@@ -172,7 +177,7 @@ export function UploadDetail() {
           description={`${files.length} of ${upload.storage.max_files_per_upload} · up to ${formatBytes(upload.storage.max_file_bytes)} each · .xlsx or .csv`}
         >
           <div className="flex flex-col gap-5">
-            {editable && !full ? (
+            {editable && !full && !CHECKED_STAGES.has(upload.stage) ? (
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -268,7 +273,7 @@ export function UploadDetail() {
                     file={f}
                     editable={editable}
                     selected={f.id === previewId}
-                    onPreview={() => setPreviewId(f.id)}
+                    onPreview={() => setPreviewId((current) => (current === f.id ? null : f.id))}
                     onRemove={() => {
                       if (window.confirm(`Remove ${f.name} from this upload?`))
                         void act(() => uploads.removeFile(business.id, upload.id, f.id));
@@ -286,27 +291,7 @@ export function UploadDetail() {
           </div>
         </Panel>
 
-        {upload.stage === "inspected" ? (
-          <Panel>
-            <div className="flex flex-wrap items-center justify-between gap-4 text-sm">
-              <p className="flex items-center gap-3">
-                <ReportIcon className="shrink-0 text-brand-600" />
-                <span>
-                  Every file has been read. Next, match your columns to our fields, then we check
-                  the data quality.
-                </span>
-              </p>
-              <Link
-                href={`/b/${business.id}/data/${upload.id}/mapping`}
-                className="btn btn-primary"
-              >
-                Continue to mapping
-              </Link>
-            </div>
-          </Panel>
-        ) : null}
-
-        {preview ? (
+        {preview && upload.stage === "inspected" ? (
           <PreviewPanel businessId={business.id} uploadId={upload.id} file={preview} />
         ) : null}
       </div>

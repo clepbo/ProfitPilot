@@ -12,7 +12,6 @@ import {
   type SchemaTable,
 } from "@/lib/api";
 import { Notice, Spinner } from "../auth/ui";
-import { CheckIcon } from "../ui/icons";
 import { PageHeader, Panel } from "../ui/PageHeader";
 import { useWorkspace } from "../workspace/WorkspaceShell";
 import { TONE_CLASSES } from "./labels";
@@ -84,16 +83,41 @@ export function MappingPage() {
     else setError(result.error);
   }
 
-  const tablesInUse = new Map<string, string[]>();
-  for (const e of entries) {
-    if (e.table) tablesInUse.set(e.table, [...(tablesInUse.get(e.table) ?? []), e.sheet]);
+  const used = new Set(entries.map((e) => e.table).filter(Boolean));
+  const missingTables = view.tables.filter((t) => t.required && !used.has(t.key));
+  // Sheets are split once, from what we suggested, so they don't jump around
+  // while the person edits them.
+  const attention = view.entries
+    .filter(
+      (e) =>
+        (e.table && e.level !== "high") ||
+        view.problems.some((p) => p.sheet === e.sheet && p.file_id === e.file_id),
+    )
+    .map(sheetKey);
+  const confident = view.entries.map(sheetKey).filter((k) => !attention.includes(k));
+  const showFile = new Set(view.sheets.map((s) => s.file_id)).size > 1;
+
+  function renderSheet(entry: MappingEntry, index: number) {
+    const sheet = view?.sheets.find((s) => s.file_id === entry.file_id && s.sheet === entry.sheet);
+    if (!view || !sheet) return null;
+    return (
+      <SheetMapping
+        key={sheetKey(entry)}
+        sheet={sheet}
+        entry={entry}
+        tables={view.tables}
+        disabled={!view.can_edit}
+        showFile={showFile}
+        onChange={(next) => update(index, next)}
+      />
+    );
   }
 
   return (
     <div className="max-w-6xl pb-28">
       <PageHeader
         title="Match your columns"
-        description="Tell us which sheet holds which kind of data, and which column holds each field. We filled in what we could; check it and change anything that's wrong."
+        description="We matched what we could. Answer what's left, then we check your data."
         actions={
           <Link href={back} className="btn btn-secondary">
             Back to upload
@@ -110,60 +134,34 @@ export function MappingPage() {
       ) : null}
 
       <div className="flex flex-col gap-6">
-        <Panel title="Tables" description="Required tables must come from one of your sheets.">
-          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {view.tables.map((t) => {
-              const sheets = tablesInUse.get(t.key);
-              return (
-                <li key={t.key} className="flex items-start gap-2.5 text-sm">
-                  <span
-                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                      sheets
-                        ? "bg-brand-600 text-white"
-                        : t.required
-                          ? "border-2 border-red-400"
-                          : "border border-line-strong"
-                    }`}
-                    aria-hidden="true"
-                  >
-                    {sheets ? <CheckIcon width={12} height={12} strokeWidth={3} /> : null}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block font-medium">
-                      {t.label}
-                      {t.required ? <span className="text-red-600"> *</span> : null}
-                    </span>
-                    <span className="block text-xs text-fg-muted">
-                      {sheets
-                        ? `From ${sheets.join(", ")}`
-                        : t.required
-                          ? "Required: not chosen yet"
-                          : `Optional · ${t.description}`}
-                    </span>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </Panel>
+        {missingTables.length ? (
+          <Notice tone="error">
+            We couldn&apos;t find {missingTables.map((t) => t.label).join(", ")}. Choose the sheet
+            that holds {missingTables.length === 1 ? "it" : "them"} below.
+          </Notice>
+        ) : null}
 
-        {entries.map((entry, index) => {
-          const sheet = view.sheets.find(
-            (s) => s.file_id === entry.file_id && s.sheet === entry.sheet,
-          );
-          if (!sheet) return null;
-          return (
-            <SheetMapping
-              key={`${entry.file_id}:${entry.sheet}`}
-              sheet={sheet}
-              entry={entry}
-              tables={view.tables}
-              disabled={!view.can_edit}
-              showFile={new Set(view.sheets.map((s) => s.file_id)).size > 1}
-              onChange={(next) => update(index, next)}
-            />
-          );
-        })}
+        {attention.length ? (
+          <h2 className="text-sm font-semibold text-fg-muted">
+            {attention.length === 1 ? "This sheet needs" : "These sheets need"} your answer
+          </h2>
+        ) : null}
+        {entries.map((entry, index) =>
+          attention.includes(sheetKey(entry)) ? renderSheet(entry, index) : null,
+        )}
+        {confident.length ? (
+          <details open={attention.length === 0}>
+            <summary className="cursor-pointer text-sm font-medium text-fg-muted hover:text-fg">
+              {confident.length} {confident.length === 1 ? "sheet" : "sheets"} matched automatically
+              {attention.length ? ": show them" : ""}
+            </summary>
+            <div className="mt-4 flex flex-col gap-6">
+              {entries.map((entry, index) =>
+                confident.includes(sheetKey(entry)) ? renderSheet(entry, index) : null,
+              )}
+            </div>
+          </details>
+        ) : null}
       </div>
 
       {view.can_edit ? (
@@ -205,6 +203,10 @@ export function MappingPage() {
       ) : null}
     </div>
   );
+}
+
+function sheetKey(entry: MappingEntry): string {
+  return `${entry.file_id}:${entry.sheet}`;
 }
 
 function SheetMapping({
@@ -334,8 +336,7 @@ function SheetMapping({
             </table>
           </div>
           <p className="text-xs text-fg-muted">
-            * required. Columns you don&apos;t use are listed in the data-quality summary and
-            otherwise ignored. Your file isn&apos;t changed.
+            * required. Columns you don&apos;t use are ignored. Your file isn&apos;t changed.
           </p>
         </div>
       )}
