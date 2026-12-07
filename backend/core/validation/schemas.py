@@ -23,6 +23,7 @@ class MappingIn(Schema):
 
 class MappingOut(Schema):
     can_edit: bool
+    recognised: bool
     tables: list[dict[str, Any]]
     sheets: list[dict[str, Any]]
     entries: list[dict[str, Any]]
@@ -40,6 +41,7 @@ class ValidationOut(Schema):
     confirmed_at: datetime | None
     confirmed_by_name: str
     exclude_error_rows: bool
+    decisions: dict[str, Any]
 
 
 class IssueOut(Schema):
@@ -65,3 +67,5 @@ class IssuePageOut(Schema):
 
 class ConfirmIn(Schema):
     exclude_error_rows: bool = False
+    # Category groups (summary["category_groups"][].id) to treat as one.
+    merge_categories: list[str] = Field(default_factory=list, max_length=200)

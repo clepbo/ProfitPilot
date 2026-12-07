@@ -437,6 +437,10 @@ class ValidationRun(TenantModel):
     confirmed_by_id = models.UUIDField(null=True, blank=True)
     # The person chose to leave rows with errors out of processing.
     exclude_error_rows = models.BooleanField(default=False)
+    # Other choices made at the confirm step, e.g. {"merge_categories":
+    # [{"id", "table", "field", "into", "from": [...]}]}. Processing (M5)
+    # applies them; the source files stay as they are.
+    decisions = models.JSONField(default=dict, blank=True)
 
     class Meta(TenantModel.Meta):
         indexes: ClassVar = [models.Index(fields=["business", "upload", "-created_at"])]

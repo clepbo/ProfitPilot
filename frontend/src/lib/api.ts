@@ -512,6 +512,7 @@ export type MappingEntry = {
   table: string | null;
   columns: Record<string, string | null>;
   source?: "current" | "saved" | "detected" | "none";
+  level?: "high" | "medium" | "none";
 };
 
 export type MappingProblem = {
@@ -524,6 +525,8 @@ export type MappingProblem = {
 
 export type MappingView = {
   can_edit: boolean;
+  /** Everything was matched with confidence: offer a one-click "looks right". */
+  recognised: boolean;
   tables: SchemaTable[];
   sheets: MappingSheet[];
   entries: MappingEntry[];
@@ -540,6 +543,7 @@ export type IssueGroup = {
   count: number;
   stored: number;
   action: string;
+  message: string;
   samples: { sheet: string; row: number }[];
 };
 
@@ -564,6 +568,17 @@ export type QualitySummary = {
   groups: IssueGroup[];
   notes: string[];
   unchecked: string[];
+  category_groups: CategoryGroup[];
+};
+
+export type CategoryGroup = {
+  id: string;
+  table: string;
+  table_label: string;
+  field: string;
+  field_label: string;
+  preferred: string;
+  variants: { text: string; count: number }[];
 };
 
 export type Validation = {
@@ -577,6 +592,7 @@ export type Validation = {
   confirmed_at: string | null;
   confirmed_by_name: string;
   exclude_error_rows: boolean;
+  decisions: { merge_categories?: { id: string; into: string; from: string[] }[] };
 };
 
 export type ValidationIssue = {
@@ -621,11 +637,19 @@ export const validation = {
       up(id, `/${uploadId}/validation/issues?${query.toString()}`),
     );
   },
-  confirm: (id: string, uploadId: string, excludeErrorRows: boolean) =>
+  confirm: (id: string, uploadId: string, excludeErrorRows: boolean, mergeCategories: string[]) =>
     apiRequest<Validation>(up(id, `/${uploadId}/confirm`), {
       method: "POST",
-      body: { exclude_error_rows: excludeErrorRows },
+      body: { exclude_error_rows: excludeErrorRows, merge_categories: mergeCategories },
     }),
+  /** A spreadsheet of the rows to fix (same filters as `issues`). */
+  issuesCsvUrl: (id: string, uploadId: string, filters: IssueFilters) => {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters))
+      if (value !== undefined && value !== "") query.set(key, value);
+    const qs = query.toString();
+    return up(id, `/${uploadId}/validation/issues.csv${qs ? `?${qs}` : ""}`);
+  },
 };
 
 /**

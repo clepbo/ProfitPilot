@@ -14,7 +14,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any
 
-from core.uploads.detect import normalize
+from core.uploads.detect import name_matches, normalize
 from modules.base import IndustryModule, TableSpec
 
 
@@ -110,9 +110,33 @@ def suggest(
                     c: (columns.get(c) if columns.get(c) in valid else None) for c in names
                 },
                 "source": source,
+                # How sure the suggestion is: saved/current mappings were
+                # confirmed by a person, detected ones carry the guess's level.
+                "level": _level(source, sheet, spec),
             }
         )
     return entries
+
+
+def _level(source: str, sheet: Sheet, spec: TableSpec | None) -> str:
+    """How sure a suggestion is. Saved and current mappings were confirmed by
+    a person; a detected one is sure when the guess was strong or the sheet
+    is named like the table."""
+    if source in {"saved", "current"}:
+        return "high"
+    if source != "detected" or spec is None:
+        return "none"
+    if (sheet.detected or {}).get("level") == "high" or name_matches(spec, sheet.name):
+        return "high"
+    return "medium"
+
+
+def recognised(entries: list[dict[str, Any]], found: list[dict[str, Any]]) -> bool:
+    """Whether the suggestion can be offered as a one-click "looks right":
+    nothing required is missing and every sheet we use was matched with
+    high confidence (or confirmed by a person before)."""
+    used = [e for e in entries if e["table"]]
+    return not found and bool(used) and all(e.get("level") == "high" for e in used)
 
 
 def clean(
