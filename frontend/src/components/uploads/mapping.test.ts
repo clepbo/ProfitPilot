@@ -1,0 +1,81 @@
+import type { MappingEntry, SchemaTable } from "@/lib/api";
+import { guessField, mappingProblems, withTable } from "./mapping";
+
+const tables: SchemaTable[] = [
+  {
+    key: "orders",
+    label: "Orders",
+    description: "",
+    required: true,
+    fields: [
+      { key: "order_id", label: "Order ID", required: true, type: "id", synonyms: ["receipt_no"] },
+      {
+        key: "order_total",
+        label: "Order total",
+        required: true,
+        type: "number",
+        synonyms: ["sales_amount", "total"],
+      },
+      { key: "channel", label: "Channel", required: false, type: "category", synonyms: [] },
+    ],
+  },
+  {
+    key: "products",
+    label: "Products",
+    description: "",
+    required: false,
+    fields: [{ key: "product_id", label: "Product ID", required: true, type: "id", synonyms: [] }],
+  },
+];
+
+function entry(table: string | null, columns: Record<string, string | null>): MappingEntry {
+  return { file_id: "f", sheet: "Sheet1", table, columns };
+}
+
+describe("mappingProblems", () => {
+  it("needs every required table and field", () => {
+    expect(mappingProblems(tables, [entry(null, { A: null })]).map((p) => p.table)).toEqual([
+      "orders",
+    ]);
+    const found = mappingProblems(tables, [entry("orders", { A: "order_id", B: null })]);
+    expect(found.map((p) => p.field)).toEqual(["order_total"]);
+  });
+
+  it("refuses one field on two columns", () => {
+    const found = mappingProblems(tables, [
+      entry("orders", { A: "order_id", B: "order_total", C: "order_total" }),
+    ]);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toMatch(/more than one column \(B, C\)/);
+  });
+
+  it("passes a complete mapping", () => {
+    expect(mappingProblems(tables, [entry("orders", { A: "order_id", B: "order_total" })])).toEqual(
+      [],
+    );
+  });
+});
+
+describe("guessField and withTable", () => {
+  it("matches names and synonyms however they are written", () => {
+    const orders = tables[0]!;
+    expect(guessField("Receipt No", orders)).toBe("order_id");
+    expect(guessField("SalesAmount", orders)).toBe("order_total");
+    expect(guessField("Notes", orders)).toBeNull();
+  });
+
+  it("re-guesses columns for a new table without choosing a field twice", () => {
+    const next = withTable(
+      entry(null, { Total: null, Sales_Amount: null, X: "product_id" }),
+      tables[0],
+      guessField,
+    );
+    expect(next.table).toBe("orders");
+    expect(next.columns).toEqual({ Total: "order_total", Sales_Amount: null, X: null });
+    expect(withTable(next, undefined, guessField).columns).toEqual({
+      Total: null,
+      Sales_Amount: null,
+      X: null,
+    });
+  });
+});

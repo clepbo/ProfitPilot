@@ -1,0 +1,387 @@
+"""Mapping, validation and confirmation through the API (M4, issues
+#29-#34). Storage is an in-memory S3 (moto); background jobs run inline."""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from typing import Any
+from unittest import mock
+
+import pytest
+
+from core.models import AuditEvent, SavedMapping, ValidationIssue, ValidationRun
+from core.tests.upload_helpers import fixture_bytes, new_upload, put_and_complete, xlsx_bytes
+from core.tests.workspace_helpers import call, invite_and_join, owner_with_business
+from core.workspaces import tenancy
+
+pytestmark = pytest.mark.django_db
+
+ORDERS: list[list[Any]] = [
+    ["order_id", "order_date", "outlet_id", "total"],
+    ["A-1", "2026-06-01", "OUT-1", 1000],
+    ["A-2", "31/06/2026", "OUT-1", "₦2,500"],
+    ["A-3", "2026-06-02", "", 500],
+]
+ITEMS: list[list[Any]] = [
+    ["order_id", "product_id", "qty"],
+    ["A-1", "P-1", 1],
+    ["A-2", "P-1", "two"],
+    ["A-9", "P-1", 1],
+]
+PRODUCTS: list[list[Any]] = [["product_id", "product_name", "price"], ["P-1", "Rice", 1000]]
+
+
+def _workbook(orders: list[list[Any]] = ORDERS) -> bytes:
+    import io
+
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    first = workbook.active
+    assert first is not None
+    for title, rows, sheet in (
+        ("Orders", orders, first),
+        ("Order items", ITEMS, None),
+        ("Products", PRODUCTS, None),
+    ):
+        sheet = sheet or workbook.create_sheet()
+        sheet.title = title
+        for row in rows:
+            sheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def owner() -> tuple[Any, dict[str, Any]]:
+    _, client, business = owner_with_business()
+    return client, business
+
+
+def _inspected_upload(
+    owner: Any, s3: Any, capture: Any, data: bytes, name: str = "Sales.xlsx"
+) -> tuple[Any, str, str, str]:
+    client, business = owner
+    bid = business["id"]
+    uid = new_upload(client, bid)
+    fid, done = put_and_complete(client, s3, capture, bid, uid, name, data)
+    assert done.status_code == 200, done.content
+    return client, bid, uid, fid
+
+
+def _mapping(client: Any, bid: str, uid: str) -> dict[str, Any]:
+    response = call(client, "GET", f"/b/{bid}/uploads/{uid}/mapping")
+    assert response.status_code == 200, response.content
+    data: dict[str, Any] = response.json()
+    return data
+
+
+def _confirm_mapping(client: Any, capture: Any, bid: str, uid: str, entries: list[Any]) -> Any:
+    body = {
+        "sheets": [
+            {
+                "file_id": e["file_id"],
+                "sheet": e["sheet"],
+                "table": e["table"],
+                "columns": e["columns"],
+            }
+            for e in entries
+        ]
+    }
+    with capture(execute=True):
+        return call(client, "POST", f"/b/{bid}/uploads/{uid}/mapping", body)
+
+
+def _validation(client: Any, bid: str, uid: str) -> dict[str, Any]:
+    response = call(client, "GET", f"/b/{bid}/uploads/{uid}/validation")
+    assert response.status_code == 200, response.content
+    data: dict[str, Any] = response.json()
+    return data
+
+
+def _actions(bid: str) -> list[str]:
+    with tenancy.scope(business_id=uuid.UUID(bid)):
+        return list(
+            AuditEvent.objects.filter(business_id=bid)
+            .order_by("at", "id")
+            .values_list("action", flat=True)
+        )
+
+
+def test_small_workbook_end_to_end(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, fid = _inspected_upload(owner, s3, capture, _workbook())
+
+    view = _mapping(client, bid, uid)
+    assert view["can_edit"] is True
+    assert {t["key"] for t in view["tables"] if t["required"]} == {
+        "orders",
+        "order_items",
+        "products",
+    }
+    entries = {e["sheet"]: e for e in view["entries"]}
+    assert entries["Orders"]["table"] == "orders"
+    assert entries["Orders"]["columns"]["order_date"] == "order_datetime"
+    assert entries["Order items"]["columns"]["qty"] == "quantity"
+    assert view["problems"] == []
+    orders_sheet = next(s for s in view["sheets"] if s["sheet"] == "Orders")
+    assert orders_sheet["columns"][0]["samples"] == ["A-1", "A-2", "A-3"]
+
+    response = _confirm_mapping(client, capture, bid, uid, view["entries"])
+    assert response.status_code == 200, response.content
+    result = _validation(client, bid, uid)
+    assert result["stage"] == "validated"
+    assert result["job"]["status"] == "succeeded"
+    totals = result["summary"]["totals"]
+    # Orders: A-2 bad date, A-3 no outlet. Items: "two", A-9 missing order.
+    assert totals == {"received": 7, "valid": 3, "warnings": 0, "errors": 4}
+
+    page = call(client, "GET", f"/b/{bid}/uploads/{uid}/validation/issues?severity=error").json()
+    codes = sorted(i["code"] for i in page["issues"])
+    assert codes == ["invalid_date", "invalid_number", "missing_reference", "missing_value"]
+    bad_date = next(i for i in page["issues"] if i["code"] == "invalid_date")
+    assert (bad_date["sheet"], bad_date["row"], bad_date["column"]) == ("Orders", 3, "order_date")
+    assert bad_date["value"] == "31/06/2026" and bad_date["suggestion"]
+    reformatted = call(
+        client, "GET", f"/b/{bid}/uploads/{uid}/validation/issues?code=number_reformatted"
+    ).json()
+    assert reformatted["total"] == 1
+
+    # Errors block confirmation unless the person chooses to leave them out.
+    blocked = call(client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {})
+    assert blocked.status_code == 409
+    assert "need correction" in blocked.json()["detail"]
+    done = call(client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {"exclude_error_rows": True})
+    assert done.status_code == 200, done.content
+    assert done.json()["stage"] == "confirmed"
+    assert done.json()["exclude_error_rows"] is True
+    assert done.json()["confirmed_by_name"]
+
+    actions = _actions(bid)
+    assert "upload.mapping_confirmed" in actions
+    assert "upload.validated" in actions
+    assert actions[-1] == "upload.confirmed"
+    # Nothing can change once confirmed.
+    detail = call(client, "GET", f"/b/{bid}/uploads/{uid}").json()
+    assert detail["editable"] is False
+    again = _confirm_mapping(client, capture, bid, uid, view["entries"])
+    assert again.status_code == 409
+    # The source file is untouched.
+    with tenancy.scope(business_id=uuid.UUID(bid)):
+        from core.models import SourceFile
+
+        stored = SourceFile.objects.get(id=fid)
+    body = s3.get_object(Bucket="pp-test-bucket", Key=stored.storage_key)["Body"].read()
+    assert hashlib.sha256(body).hexdigest() == stored.sha256
+
+
+def test_required_fields_block_the_mapping(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
+    entries = _mapping(client, bid, uid)["entries"]
+    orders = next(e for e in entries if e["sheet"] == "Orders")
+    orders["columns"]["order_date"] = None
+    response = _confirm_mapping(client, capture, bid, uid, entries)
+    assert response.status_code == 422
+    assert "Order date and time" in response.json()["detail"]
+    orders["columns"]["order_date"] = "order_datetime"
+    products = next(e for e in entries if e["sheet"] == "Products")
+    products["table"] = None
+    response = _confirm_mapping(client, capture, bid, uid, entries)
+    assert response.status_code == 422
+    assert "Products" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"sheet": "Nope"},
+        {"table": "payroll"},
+        {"columns": {"not a column": None}},
+        {"columns": {"order_id": "salary"}},
+    ],
+)
+def test_unknown_names_are_refused(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any, change: dict[str, Any]
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
+    entries = _mapping(client, bid, uid)["entries"]
+    orders = next(e for e in entries if e["sheet"] == "Orders")
+    orders.update(change)
+    assert _confirm_mapping(client, capture, bid, uid, entries).status_code == 422
+
+
+def test_mapping_needs_every_file_inspected(owner: Any, s3: Any) -> None:
+    client, business = owner
+    bid = business["id"]
+    uid = new_upload(client, bid)
+    response = call(client, "POST", f"/b/{bid}/uploads/{uid}/mapping", {"sheets": []})
+    assert response.status_code == 409
+
+
+def test_confirmed_mapping_is_reused_next_time(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
+    entries = _mapping(client, bid, uid)["entries"]
+    # The person maps "total" by hand to something else and skips a column.
+    orders = next(e for e in entries if e["sheet"] == "Orders")
+    orders["columns"]["total"] = "order_total"
+    orders["columns"]["outlet_id"] = "outlet_id"
+    items = next(e for e in entries if e["sheet"] == "Order items")
+    items["table"] = "order_items"
+    assert _confirm_mapping(client, capture, bid, uid, entries).status_code == 200
+    with tenancy.scope(business_id=uuid.UUID(bid)):
+        assert SavedMapping.objects.count() == 3
+
+    # Next period: same columns in a CSV file with another name.
+    uid2 = new_upload(client, bid)
+    csv = b"Outlet_ID,Total,Order_ID,Order_Date\nOUT-1,10,B-1,2026-07-01\n"
+    put_and_complete(client, s3, capture, bid, uid2, "July orders.csv", csv)
+    view = _mapping(client, bid, uid2)
+    entry = view["entries"][0]
+    assert entry["source"] == "saved"
+    assert entry["table"] == "orders"
+    assert entry["columns"] == {
+        "Outlet_ID": "outlet_id",
+        "Total": "order_total",
+        "Order_ID": "order_id",
+        "Order_Date": "order_datetime",
+    }
+
+
+def test_replacing_a_file_after_validation_starts_again(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, fid = _inspected_upload(owner, s3, capture, _workbook())
+    entries = _mapping(client, bid, uid)["entries"]
+    assert _confirm_mapping(client, capture, bid, uid, entries).status_code == 200
+    assert _validation(client, bid, uid)["stage"] == "validated"
+
+    # Upload a corrected file in place of the first one.
+    fixed_orders = [r[:] for r in ORDERS]
+    fixed_orders[2][1] = "2026-06-30"
+    fixed_orders[3][2] = "OUT-1"
+    fixed = _workbook(fixed_orders)
+    new_id, done = put_and_complete(client, s3, capture, bid, uid, "Sales v2.xlsx", fixed, fid)
+    assert done.status_code == 200, done.content
+    detail = call(client, "GET", f"/b/{bid}/uploads/{uid}").json()
+    assert detail["stage"] == "inspected"
+    with tenancy.scope(business_id=uuid.UUID(bid)):
+        assert ValidationRun.objects.count() == 0
+        assert ValidationIssue.objects.count() == 0
+    view = _mapping(client, bid, uid)
+    assert {e["source"] for e in view["entries"]} == {"saved"}
+    assert _confirm_mapping(client, capture, bid, uid, view["entries"]).status_code == 200
+    result = _validation(client, bid, uid)
+    assert result["summary"]["totals"]["errors"] == 2  # the item-level ones remain
+    assert new_id != fid
+
+
+def test_failed_validation_can_be_retried(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
+    entries = _mapping(client, bid, uid)["entries"]
+    with mock.patch("core.validation.tasks.storage.download", side_effect=OSError("boom")):
+        assert _confirm_mapping(client, capture, bid, uid, entries).status_code == 200
+    result = _validation(client, bid, uid)
+    assert result["stage"] == "mapped"
+    assert result["job"]["status"] == "failed"
+    assert "boom" not in result["job"]["error"]
+    assert result["can_retry"] is True
+    with capture(execute=True):
+        retried = call(client, "POST", f"/b/{bid}/uploads/{uid}/validation")
+    assert retried.status_code == 200, retried.content
+    assert _validation(client, bid, uid)["stage"] == "validated"
+    # Nothing to retry once it worked.
+    assert call(client, "POST", f"/b/{bid}/uploads/{uid}/validation").status_code == 409
+
+
+def test_missing_required_tables_are_listed(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    data = xlsx_bytes(
+        [["order_id", "order_date", "outlet_id", "total"], ["A-1", "2026-06-01", "O", 10]],
+        "Orders",
+    )
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, data)
+    view = _mapping(client, bid, uid)
+    assert [p["table"] for p in view["problems"]] == ["products", "order_items"]
+
+
+@pytest.mark.parametrize("role", ["viewer", "manager"])
+def test_only_owners_and_analysts_map_and_validate(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any, role: str
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
+    _, other = invite_and_join(client, bid, f"{role}@example.com", role)
+    for method, path in (
+        ("GET", "mapping"),
+        ("POST", "mapping"),
+        ("GET", "validation"),
+        ("GET", "validation/issues"),
+        ("POST", "confirm"),
+    ):
+        response = call(other, method, f"/b/{bid}/uploads/{uid}/{path}", {"sheets": []})
+        assert response.status_code == 403, (method, path)
+
+
+def test_messy_workbook_through_the_api(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(
+        owner, s3, capture, fixture_bytes("restaurant_sample_messy.xlsx"), "messy.xlsx"
+    )
+    view = _mapping(client, bid, uid)
+    assert view["problems"] == []
+    assert _confirm_mapping(client, capture, bid, uid, view["entries"]).status_code == 200
+    summary = _validation(client, bid, uid)["summary"]
+    assert summary["totals"]["errors"] == 40
+    groups = {(g["table"], g["code"]) for g in summary["groups"]}
+    assert ("orders", "duplicate_row") in groups
+    assert ("expenses", "unexpected_column") in groups
+    page = call(client, "GET", f"/b/{bid}/uploads/{uid}/validation/issues?page=2").json()
+    assert page["page"] == 2 and page["total"] == 68 and len(page["issues"]) == 18
+
+
+def test_too_many_rows_are_refused(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any, settings: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
+    settings.VALIDATION_MAX_ROWS = 5
+    response = _confirm_mapping(client, capture, bid, uid, _mapping(client, bid, uid)["entries"])
+    assert response.status_code == 422
+    assert "Split the data" in response.json()["detail"]
+
+
+def test_one_data_check_at_a_time(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
+    entries = _mapping(client, bid, uid)["entries"]
+    body = {
+        "sheets": [{k: e[k] for k in ("file_id", "sheet", "table", "columns")} for e in entries]
+    }
+    # Without running the queued job, a second confirmation is refused.
+    with capture(execute=False):
+        first = call(client, "POST", f"/b/{bid}/uploads/{uid}/mapping", body)
+    assert first.status_code == 200, first.content
+    second = call(client, "POST", f"/b/{bid}/uploads/{uid}/mapping", body)
+    assert second.status_code == 409
+    assert "already running" in second.json()["detail"]

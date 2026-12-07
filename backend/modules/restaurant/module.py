@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from modules.base import FieldSpec, TableSpec
 
 
-def f(key: str, label: str, *synonyms: str, required: bool = False) -> FieldSpec:
-    return FieldSpec(key=key, label=label, required=required, synonyms=synonyms)
+def f(key: str, label: str, *synonyms: str, **spec: Any) -> FieldSpec:
+    return FieldSpec(key=key, label=label, synonyms=synonyms, **spec)
 
 
-# Tables and the column names restaurants commonly use for each field. Used
-# in M3 to guess which sheet is which table; M4 (#28) adds types and
-# relationships for validation.
+ID: dict[str, Any] = {"type": "id"}
+MONEY: dict[str, Any] = {"type": "number", "min_value": 0}
+DRINKS = ("drinks", "drink", "beverages", "beverage", "soft drinks", "soft drink")
+OUTLET_REF: dict[str, Any] = {"type": "id", "references": "outlets.outlet_id"}
+INGREDIENT_REF: dict[str, Any] = {"type": "id", "references": "ingredients.ingredient_id"}
+
+
+# Tables, the column names restaurants commonly use for each field (M3 uses
+# them to guess which sheet is which table), and the types, required fields
+# and relationships that validation checks (M4, issue #28).
 TABLES: tuple[TableSpec, ...] = (
     TableSpec(
         "outlets",
@@ -21,11 +29,20 @@ TABLES: tuple[TableSpec, ...] = (
         "Branches or locations",
         ("outlets", "branches", "locations", "stores", "sites"),
         (
-            f("outlet_id", "Outlet ID", "branch_id", "location_id", "store_id", required=True),
+            f(
+                "outlet_id",
+                "Outlet ID",
+                "branch_id",
+                "location_id",
+                "store_id",
+                required=True,
+                **ID,
+            ),
             f("outlet_name", "Outlet name", "branch_name", "location_name", "store_name"),
             f("city", "City", "town", "area"),
-            f("opened_date", "Opened date", "open_date", "opening_date"),
+            f("opened_date", "Opened date", "open_date", "opening_date", type="date"),
         ),
+        unique=("outlet_id",),
     ),
     TableSpec(
         "products",
@@ -41,6 +58,7 @@ TABLES: tuple[TableSpec, ...] = (
                 "sku",
                 "menu_item_id",
                 required=True,
+                **ID,
             ),
             f(
                 "product_name",
@@ -51,11 +69,41 @@ TABLES: tuple[TableSpec, ...] = (
                 "menu_item",
                 required=True,
             ),
-            f("category", "Category", "menu_category", "item_category", "group"),
-            f("unit_price", "Selling price", "price", "selling_price", "menu_price", required=True),
-            f("unit_cost", "Unit cost", "cost", "cost_price", "food_cost"),
-            f("status", "Status", "active", "availability"),
+            f(
+                "category",
+                "Category",
+                "menu_category",
+                "item_category",
+                "group",
+                type="category",
+                equivalents=(DRINKS,),
+            ),
+            f(
+                "unit_price",
+                "Selling price",
+                "price",
+                "selling_price",
+                "menu_price",
+                required=True,
+                **MONEY,
+            ),
+            f(
+                "unit_cost",
+                "Unit cost",
+                "cost",
+                "cost_price",
+                "food_cost",
+                blank_warning=(
+                    "No unit cost, so profit for this product can't be calculated. "
+                    "Without cost data for at least 95% of revenue, profit figures are "
+                    "shown as unavailable."
+                ),
+                **MONEY,
+            ),
+            f("status", "Status", "active", "availability", type="category"),
         ),
+        required=True,
+        unique=("product_id",),
     ),
     TableSpec(
         "customers",
@@ -63,13 +111,35 @@ TABLES: tuple[TableSpec, ...] = (
         "People who order",
         ("customers", "clients", "guests", "members"),
         (
-            f("customer_id", "Customer ID", "client_id", "guest_id", "member_id", required=True),
+            f(
+                "customer_id",
+                "Customer ID",
+                "client_id",
+                "guest_id",
+                "member_id",
+                required=True,
+                **ID,
+            ),
             f("customer_name", "Customer name", "name", "client_name", "guest_name"),
             f("phone", "Phone", "phone_number", "mobile", "telephone"),
-            f("signup_date", "Sign-up date", "join_date", "registered", "created"),
-            f("home_outlet_id", "Home outlet", "outlet_id", "branch_id"),
-            f("acquisition_channel", "Acquisition channel", "source", "channel"),
+            f("signup_date", "Sign-up date", "join_date", "registered", "created", type="date"),
+            f(
+                "home_outlet_id",
+                "Home outlet",
+                "outlet_id",
+                "branch_id",
+                reference_severity="warning",
+                **OUTLET_REF,
+            ),
+            f(
+                "acquisition_channel",
+                "Acquisition channel",
+                "source",
+                "channel",
+                type="category",
+            ),
         ),
+        unique=("customer_id",),
     ),
     TableSpec(
         "orders",
@@ -86,6 +156,7 @@ TABLES: tuple[TableSpec, ...] = (
                 "ticket_id",
                 "bill_no",
                 required=True,
+                **ID,
             ),
             f(
                 "order_datetime",
@@ -97,12 +168,44 @@ TABLES: tuple[TableSpec, ...] = (
                 "sale_date",
                 "timestamp",
                 required=True,
+                type="datetime",
             ),
-            f("outlet_id", "Outlet ID", "branch_id", "location_id", "store_id", required=True),
-            f("customer_id", "Customer ID", "client_id", "guest_id"),
-            f("channel", "Channel", "order_type", "sales_channel", "order_channel"),
-            f("order_status", "Status", "status", "state"),
-            f("payment_method", "Payment method", "payment_type", "tender", "payment"),
+            f(
+                "outlet_id",
+                "Outlet ID",
+                "branch_id",
+                "location_id",
+                "store_id",
+                required=True,
+                **OUTLET_REF,
+            ),
+            f(
+                "customer_id",
+                "Customer ID",
+                "client_id",
+                "guest_id",
+                type="id",
+                references="customers.customer_id",
+                reference_severity="warning",
+                blank_note="have no customer ID and are counted as anonymous walk-ins",
+            ),
+            f(
+                "channel",
+                "Channel",
+                "order_type",
+                "sales_channel",
+                "order_channel",
+                type="category",
+            ),
+            f("order_status", "Status", "status", "state", type="category"),
+            f(
+                "payment_method",
+                "Payment method",
+                "payment_type",
+                "tender",
+                "payment",
+                type="category",
+            ),
             f(
                 "order_total",
                 "Order total",
@@ -113,8 +216,11 @@ TABLES: tuple[TableSpec, ...] = (
                 "gross_sales",
                 "total_amount",
                 required=True,
+                **MONEY,
             ),
         ),
+        required=True,
+        unique=("order_id",),
     ),
     TableSpec(
         "order_items",
@@ -122,14 +228,42 @@ TABLES: tuple[TableSpec, ...] = (
         "The products on each order",
         ("order_items", "order_lines", "line_items", "sales_items", "order_details"),
         (
-            f("order_item_id", "Line ID", "line_id", "order_line_id", "item_line_id"),
-            f("order_id", "Order ID", "transaction_id", "receipt_no", required=True),
-            f("product_id", "Product ID", "item_code", "item_id", "sku", required=True),
-            f("quantity", "Quantity", "qty", "units", "count", required=True),
-            f("unit_price", "Unit price", "price", "selling_price"),
-            f("discount", "Discount", "discount_amount"),
-            f("line_total", "Line total", "amount", "total", "line_amount"),
+            f("order_item_id", "Line ID", "line_id", "order_line_id", "item_line_id", **ID),
+            f(
+                "order_id",
+                "Order ID",
+                "transaction_id",
+                "receipt_no",
+                required=True,
+                type="id",
+                references="orders.order_id",
+            ),
+            f(
+                "product_id",
+                "Product ID",
+                "item_code",
+                "item_id",
+                "sku",
+                required=True,
+                type="id",
+                references="products.product_id",
+            ),
+            f(
+                "quantity",
+                "Quantity",
+                "qty",
+                "units",
+                "count",
+                required=True,
+                type="number",
+                positive=True,
+            ),
+            f("unit_price", "Unit price", "price", "selling_price", **MONEY),
+            f("discount", "Discount", "discount_amount", **MONEY),
+            f("line_total", "Line total", "amount", "total", "line_amount", **MONEY),
         ),
+        required=True,
+        unique=("order_item_id",),
     ),
     TableSpec(
         "expenses",
@@ -137,14 +271,31 @@ TABLES: tuple[TableSpec, ...] = (
         "Operating costs such as rent, salaries and utilities",
         ("expenses", "costs", "overheads", "opex", "spend"),
         (
-            f("expense_id", "Expense ID", "id", "voucher_no"),
-            f("expense_date", "Date", "date", "paid_date", "transaction_date", required=True),
-            f("outlet_id", "Outlet ID", "branch_id", "location_id"),
-            f("expense_category", "Category", "category", "type", "expense_type", required=True),
+            f("expense_id", "Expense ID", "id", "voucher_no", **ID),
+            f(
+                "expense_date",
+                "Date",
+                "date",
+                "paid_date",
+                "transaction_date",
+                required=True,
+                type="date",
+            ),
+            f("outlet_id", "Outlet ID", "branch_id", "location_id", **OUTLET_REF),
+            f(
+                "expense_category",
+                "Category",
+                "category",
+                "type",
+                "expense_type",
+                required=True,
+                type="category",
+            ),
             f("description", "Description", "details", "narration", "memo"),
-            f("amount", "Amount", "cost", "value", "total", required=True),
-            f("payment_method", "Payment method", "payment_type"),
+            f("amount", "Amount", "cost", "value", "total", required=True, **MONEY),
+            f("payment_method", "Payment method", "payment_type", type="category"),
         ),
+        unique=("expense_id",),
     ),
     TableSpec(
         "ingredients",
@@ -159,6 +310,7 @@ TABLES: tuple[TableSpec, ...] = (
                 "stock_item_id",
                 "sku",
                 required=True,
+                **ID,
             ),
             f(
                 "ingredient_name",
@@ -168,9 +320,10 @@ TABLES: tuple[TableSpec, ...] = (
                 "item_name",
                 required=True,
             ),
-            f("unit", "Unit", "uom", "unit_of_measure"),
-            f("standard_cost", "Standard cost", "unit_cost", "cost"),
+            f("unit", "Unit", "uom", "unit_of_measure", type="category"),
+            f("standard_cost", "Standard cost", "unit_cost", "cost", **MONEY),
         ),
+        unique=("ingredient_id",),
     ),
     TableSpec(
         "recipes",
@@ -178,9 +331,17 @@ TABLES: tuple[TableSpec, ...] = (
         "How much of each ingredient goes into a product",
         ("recipes", "bill_of_materials", "bom", "recipe_lines"),
         (
-            f("recipe_line_id", "Recipe line ID", "line_id", "id"),
-            f("product_id", "Product ID", "item_code", "menu_item_id", required=True),
-            f("ingredient_id", "Ingredient ID", "material_id", required=True),
+            f("recipe_line_id", "Recipe ID", "line_id", "id", "recipe_id", **ID),
+            f(
+                "product_id",
+                "Product ID",
+                "item_code",
+                "menu_item_id",
+                required=True,
+                type="id",
+                references="products.product_id",
+            ),
+            f("ingredient_id", "Ingredient ID", "material_id", required=True, **INGREDIENT_REF),
             f(
                 "quantity_per_serving",
                 "Quantity per serving",
@@ -188,8 +349,12 @@ TABLES: tuple[TableSpec, ...] = (
                 "qty",
                 "qty_per_portion",
                 required=True,
+                type="number",
+                positive=True,
             ),
         ),
+        # A recipe ID is shared by its lines, so a line is a product + ingredient.
+        unique=("product_id", "ingredient_id"),
     ),
     TableSpec(
         "purchases",
@@ -197,16 +362,24 @@ TABLES: tuple[TableSpec, ...] = (
         "Stock bought from suppliers",
         ("purchases", "procurement", "supplies", "purchase_orders", "buying"),
         (
-            f("purchase_id", "Purchase ID", "po_number", "invoice_no", "id"),
-            f("purchase_date", "Date", "date", "invoice_date", required=True),
-            f("outlet_id", "Outlet ID", "branch_id", "location_id"),
+            f("purchase_id", "Purchase ID", "po_number", "invoice_no", "id", **ID),
+            f("purchase_date", "Date", "date", "invoice_date", required=True, type="date"),
+            f("outlet_id", "Outlet ID", "branch_id", "location_id", **OUTLET_REF),
             f("supplier", "Supplier", "vendor", "supplier_name"),
-            f("ingredient_id", "Ingredient ID", "material_id", "item_id", required=True),
-            f("quantity", "Quantity", "qty", required=True),
-            f("unit", "Unit", "uom"),
-            f("unit_cost", "Unit cost", "price", "cost"),
-            f("total_cost", "Total cost", "amount", "total", "value"),
+            f(
+                "ingredient_id",
+                "Ingredient ID",
+                "material_id",
+                "item_id",
+                required=True,
+                **INGREDIENT_REF,
+            ),
+            f("quantity", "Quantity", "qty", required=True, type="number", positive=True),
+            f("unit", "Unit", "uom", type="category"),
+            f("unit_cost", "Unit cost", "price", "cost", **MONEY),
+            f("total_cost", "Total cost", "amount", "total", "value", **MONEY),
         ),
+        unique=("purchase_id",),
     ),
     TableSpec(
         "stock_movements",
@@ -214,14 +387,30 @@ TABLES: tuple[TableSpec, ...] = (
         "Stock in, out, waste and transfers",
         ("stock_movements", "movements", "stock_moves", "inventory_movements", "stock_log"),
         (
-            f("movement_id", "Movement ID", "id", "reference_id"),
-            f("movement_date", "Date", "date", required=True),
-            f("outlet_id", "Outlet ID", "branch_id", "location_id"),
-            f("ingredient_id", "Ingredient ID", "material_id", "item_id", required=True),
-            f("movement_type", "Movement type", "type", "reason", required=True),
-            f("quantity", "Quantity", "qty", required=True),
+            f("movement_id", "Movement ID", "id", "reference_id", **ID),
+            f("movement_date", "Date", "date", required=True, type="date"),
+            f("outlet_id", "Outlet ID", "branch_id", "location_id", **OUTLET_REF),
+            f(
+                "ingredient_id",
+                "Ingredient ID",
+                "material_id",
+                "item_id",
+                required=True,
+                **INGREDIENT_REF,
+            ),
+            f(
+                "movement_type",
+                "Movement type",
+                "type",
+                "reason",
+                required=True,
+                type="category",
+            ),
+            # Negative for stock going out, so any number is allowed.
+            f("quantity", "Quantity", "qty", required=True, type="number"),
             f("reference", "Reference", "ref", "notes"),
         ),
+        unique=("movement_id",),
     ),
     TableSpec(
         "inventory",
@@ -229,14 +418,47 @@ TABLES: tuple[TableSpec, ...] = (
         "Stock on hand at a point in time",
         ("inventory", "stock", "stock_count", "stock_take", "stocktake", "inventory_count"),
         (
-            f("snapshot_date", "Count date", "date", "count_date", "stock_date", required=True),
-            f("outlet_id", "Outlet ID", "branch_id", "location_id"),
-            f("ingredient_id", "Ingredient ID", "material_id", "item_id", required=True),
-            f("system_quantity", "System quantity", "expected_quantity", "book_quantity"),
-            f("counted_quantity", "Counted quantity", "actual_quantity", "physical_count"),
-            f("unit", "Unit", "uom"),
-            f("reorder_level", "Reorder level", "min_stock", "par_level"),
+            f(
+                "snapshot_date",
+                "Count date",
+                "date",
+                "count_date",
+                "stock_date",
+                required=True,
+                type="date",
+            ),
+            f("outlet_id", "Outlet ID", "branch_id", "location_id", **OUTLET_REF),
+            f(
+                "ingredient_id",
+                "Ingredient ID",
+                "material_id",
+                "item_id",
+                required=True,
+                **INGREDIENT_REF,
+            ),
+            f(
+                "system_quantity",
+                "System quantity",
+                "expected_quantity",
+                "book_quantity",
+                type="number",
+            ),
+            f(
+                "counted_quantity",
+                "Counted quantity",
+                "actual_quantity",
+                "physical_count",
+                type="number",
+                min_value=0,
+                blank_warning=(
+                    "No counted quantity, so the stock discrepancy for this item can't be "
+                    "calculated."
+                ),
+            ),
+            f("unit", "Unit", "uom", type="category"),
+            f("reorder_level", "Reorder level", "min_stock", "par_level", **MONEY),
         ),
+        unique=("snapshot_date", "outlet_id", "ingredient_id"),
     ),
 )
 
@@ -245,7 +467,7 @@ TABLES: tuple[TableSpec, ...] = (
 class RestaurantModule:
     key: str = "restaurant"
     name: str = "Restaurant Intelligence"
-    version: str = "0.1.0"
+    version: str = "0.2.0"
 
     def dataset_tables(self) -> tuple[TableSpec, ...]:
         return TABLES

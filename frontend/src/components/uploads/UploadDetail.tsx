@@ -17,10 +17,12 @@ import { PageHeader, Panel } from "../ui/PageHeader";
 import { useWorkspace } from "../workspace/WorkspaceShell";
 import { ACCEPT, FILE_STATUS, isBusy, precheck, TONE_CLASSES } from "./labels";
 import { SheetPreview } from "./SheetPreview";
+import { QualityReport } from "./QualityReport";
 import { StageTracker } from "./StageTracker";
 import { StorageMeter } from "./UploadsPage";
 
 const POLL_MS = 2000;
+const CHECKED_STAGES = new Set(["mapped", "validated", "confirmed", "processed", "ready"]);
 
 /** A file the browser is still sending, before the server lists it. */
 type Sending = { key: string; name: string; size: number; progress: number; error: string };
@@ -136,7 +138,7 @@ export function UploadDetail() {
     <div className="max-w-6xl">
       <PageHeader
         title="Upload"
-        description={`Started ${new Date(upload.created_at).toLocaleString()}${upload.created_by_name ? ` by ${upload.created_by_name}` : ""}. Add every file for the period, check what we found, then continue to mapping.`}
+        description={`Started ${new Date(upload.created_at).toLocaleString()}${upload.created_by_name ? ` by ${upload.created_by_name}` : ""}. Add every file for the period, check what we found, then match columns and review the data quality.`}
         actions={
           editable ? (
             <button
@@ -160,6 +162,10 @@ export function UploadDetail() {
         <StageTracker stage={upload.stage} />
 
         {error ? <Notice tone="error">{error}</Notice> : null}
+
+        {CHECKED_STAGES.has(upload.stage) ? (
+          <QualityReport businessId={business.id} uploadId={upload.id} onStageChange={load} />
+        ) : null}
 
         <Panel
           title="Files"
@@ -280,25 +286,28 @@ export function UploadDetail() {
           </div>
         </Panel>
 
-        {preview ? (
-          <PreviewPanel businessId={business.id} uploadId={upload.id} file={preview} />
-        ) : null}
-
         {upload.stage === "inspected" ? (
           <Panel>
             <div className="flex flex-wrap items-center justify-between gap-4 text-sm">
               <p className="flex items-center gap-3">
-                <ReportIcon className="text-brand-600" />
+                <ReportIcon className="shrink-0 text-brand-600" />
                 <span>
-                  Every file has been read. Next you&apos;ll match columns to fields and we&apos;ll
-                  check data quality.
+                  Every file has been read. Next, match your columns to our fields, then we check
+                  the data quality.
                 </span>
               </p>
-              <button type="button" className="btn btn-primary" disabled title="Coming next">
+              <Link
+                href={`/b/${business.id}/data/${upload.id}/mapping`}
+                className="btn btn-primary"
+              >
                 Continue to mapping
-              </button>
+              </Link>
             </div>
           </Panel>
+        ) : null}
+
+        {preview ? (
+          <PreviewPanel businessId={business.id} uploadId={upload.id} file={preview} />
         ) : null}
       </div>
     </div>

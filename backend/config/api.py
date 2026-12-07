@@ -10,6 +10,7 @@ from core.accounts.api import router as accounts_router
 from core.accounts.ratelimit import RateLimited, client_ip
 from core.api import router as core_router
 from core.uploads.api import router as uploads_router
+from core.validation.api import router as validation_router
 from core.workspaces.api import router as workspaces_router
 
 api = NinjaAPI(
@@ -22,6 +23,7 @@ api.add_router("/", core_router)
 api.add_router("/auth", accounts_router)
 api.add_router("/", workspaces_router)
 api.add_router("/", uploads_router)
+api.add_router("/", validation_router)
 
 
 security_log = logging.getLogger("profitpilot.security")

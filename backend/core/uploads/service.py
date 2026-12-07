@@ -298,7 +298,10 @@ def remove_file(file: SourceFile, actor_id: uuid.UUID) -> None:
             target=f"source_file:{file.id}",
             data=_file_audit(file),
         )
+    abandoned = file.status == SourceFile.Status.AWAITING_UPLOAD
     file.delete()
+    if abandoned and upload.stage in {UploadStage.MAPPED, UploadStage.VALIDATED}:
+        return  # a file that never arrived changes nothing that was checked
     refresh_stage(upload)
 
 
@@ -320,9 +323,16 @@ def discard_upload(upload: DataUpload, actor_id: uuid.UUID) -> None:
 def refresh_stage(upload: DataUpload) -> None:
     """UPLOADED while any file is still arriving or being inspected,
     INSPECTED once every remaining file is inspected (rejected files don't
-    count; they must be removed or replaced before mapping)."""
+    count; they must be removed or replaced before mapping). Called whenever
+    files change, so a mapped or validated upload goes back to inspection."""
     if not upload.editable:
         return
+    if upload.stage in {UploadStage.MAPPED, UploadStage.VALIDATED}:
+        # A file changed after mapping (a correction): validate again once
+        # the files are inspected. The mapping is kept as the suggestion.
+        from core.validation.service import drop_results
+
+        drop_results(upload)
     statuses = set(SourceFile.objects.filter(upload=upload).values_list("status", flat=True))
     busy = {
         SourceFile.Status.AWAITING_UPLOAD,
