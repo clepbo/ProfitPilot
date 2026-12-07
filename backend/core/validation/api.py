@@ -1,0 +1,209 @@
+"""Mapping, validation and confirmation (M4), mounted at /api. Owners and
+Analysts only (Perm.MANAGE_DATASETS), like uploads: issues quote cells of
+the raw files.
+
+    GET  /b/{id}/uploads/{uid}/mapping             tables, sheets, suggested mapping
+    POST /b/{id}/uploads/{uid}/mapping             confirm mapping, start validation
+    GET  /b/{id}/uploads/{uid}/validation          job progress and quality summary
+    POST /b/{id}/uploads/{uid}/validation          run validation again (after a failure)
+    GET  /b/{id}/uploads/{uid}/validation/issues   row-level issues, filtered and paged
+    POST /b/{id}/uploads/{uid}/confirm             accept warnings, ready for processing
+
+No `from __future__ import annotations` here (see core/workspaces/api.py).
+"""
+
+import math
+import uuid
+from typing import NoReturn
+
+from django.db import transaction
+from django.http import HttpRequest
+from ninja import Query, Router, Schema
+from ninja.errors import HttpError
+from pydantic import Field
+
+from core.accounts import ratelimit
+from core.accounts.security import verified_user
+from core.models import DataUpload, User, ValidationIssue
+from core.uploads.api import UPLOAD_NOT_FOUND, _job_out, _names
+from core.uploads.service import UploadError
+from core.validation import service
+from core.validation.schemas import (
+    ConfirmIn,
+    IssueOut,
+    IssuePageOut,
+    MappingIn,
+    MappingOut,
+    ValidationOut,
+)
+from core.workspaces.access import workspace
+from core.workspaces.permissions import Perm
+
+router = Router(tags=["mapping and validation"], auth=verified_user)
+
+ISSUES_PER_PAGE = 50
+# Each confirmation reads every mapped sheet again, so cap how often.
+VALIDATIONS_PER_USER = ratelimit.Rule("validations-user", 60, 60 * 60)
+VALIDATIONS_PER_BUSINESS = ratelimit.Rule("validations-business", 120, 60 * 60)
+
+
+def _user(request: HttpRequest) -> User:
+    return request.auth  # type: ignore[attr-defined, no-any-return]
+
+
+def _upload(upload_id: uuid.UUID, *, lock: bool = False) -> DataUpload:
+    upload = (
+        service.lock_upload(upload_id) if lock else DataUpload.objects.filter(id=upload_id).first()
+    )
+    if upload is None:
+        raise HttpError(404, UPLOAD_NOT_FOUND)
+    return upload
+
+
+def _raise(exc: UploadError) -> NoReturn:
+    raise HttpError(exc.status, str(exc)) from exc
+
+
+def _limit(request: HttpRequest, business_id: uuid.UUID) -> None:
+    ratelimit.hit(VALIDATIONS_PER_USER, str(_user(request).pk))
+    ratelimit.hit(VALIDATIONS_PER_BUSINESS, str(business_id))
+
+
+def _validation_out(upload: DataUpload) -> ValidationOut:
+    run = service.latest_run(upload)
+    job = service.run_job(run) if run else None
+    confirmed_by = ""
+    if run is not None and run.confirmed_by_id:
+        confirmed_by = _names([run.confirmed_by_id]).get(run.confirmed_by_id, "")
+    return ValidationOut(
+        stage=upload.stage,
+        run_id=run.id if run else None,
+        job=_job_out(job),
+        can_retry=service.can_retry(upload, run, job),
+        summary=run.summary if run else None,
+        created_at=run.created_at if run else None,
+        finished_at=run.finished_at if run else None,
+        confirmed_at=run.confirmed_at if run else None,
+        confirmed_by_name=confirmed_by,
+        exclude_error_rows=bool(run and run.exclude_error_rows),
+    )
+
+
+@router.get("/b/{business_id}/uploads/{upload_id}/mapping", response=MappingOut)
+@workspace(Perm.MANAGE_DATASETS)
+def get_mapping(request: HttpRequest, business_id: uuid.UUID, upload_id: uuid.UUID) -> MappingOut:
+    return MappingOut(**service.mapping_view(_upload(upload_id)))
+
+
+@router.post("/b/{business_id}/uploads/{upload_id}/mapping", response=ValidationOut)
+@workspace(Perm.MANAGE_DATASETS)
+def confirm_mapping(
+    request: HttpRequest, business_id: uuid.UUID, upload_id: uuid.UUID, payload: MappingIn
+) -> ValidationOut:
+    _limit(request, business_id)
+    with transaction.atomic():
+        upload = _upload(upload_id, lock=True)
+        try:
+            service.confirm_mapping(
+                upload, _user(request).pk, [s.model_dump(mode="json") for s in payload.sheets]
+            )
+        except UploadError as exc:
+            _raise(exc)
+    return _validation_out(upload)
+
+
+@router.get("/b/{business_id}/uploads/{upload_id}/validation", response=ValidationOut)
+@workspace(Perm.MANAGE_DATASETS)
+def get_validation(
+    request: HttpRequest, business_id: uuid.UUID, upload_id: uuid.UUID
+) -> ValidationOut:
+    return _validation_out(_upload(upload_id))
+
+
+@router.post("/b/{business_id}/uploads/{upload_id}/validation", response=ValidationOut)
+@workspace(Perm.MANAGE_DATASETS)
+def retry_validation(
+    request: HttpRequest, business_id: uuid.UUID, upload_id: uuid.UUID
+) -> ValidationOut:
+    _limit(request, business_id)
+    with transaction.atomic():
+        upload = _upload(upload_id, lock=True)
+        run = service.latest_run(upload)
+        if not service.can_retry(upload, run, service.run_job(run) if run else None):
+            raise HttpError(409, "The data can't be checked again right now.")
+        try:
+            service.require_idle()
+        except UploadError as exc:
+            _raise(exc)
+        service.start_validation(upload)
+    return _validation_out(upload)
+
+
+class IssueFilters(Schema):
+    table: str | None = Field(default=None, max_length=64)
+    severity: str | None = Field(default=None, pattern="^(error|warning)$")
+    code: str | None = Field(default=None, max_length=32)
+    field: str | None = Field(default=None, max_length=64)
+    page: int = Field(default=1, ge=1, le=10_000)
+
+
+@router.get("/b/{business_id}/uploads/{upload_id}/validation/issues", response=IssuePageOut)
+@workspace(Perm.MANAGE_DATASETS)
+def list_issues(
+    request: HttpRequest,
+    business_id: uuid.UUID,
+    upload_id: uuid.UUID,
+    filters: Query[IssueFilters],
+) -> IssuePageOut:
+    run = service.latest_run(_upload(upload_id))
+    if run is None:
+        return IssuePageOut(issues=[], total=0, page=1, pages=1)
+    query = ValidationIssue.objects.filter(run=run)
+    if filters.table:
+        query = query.filter(table=filters.table)
+    if filters.severity:
+        query = query.filter(severity=filters.severity)
+    if filters.code:
+        query = query.filter(code=filters.code)
+    if filters.field is not None:
+        query = query.filter(field=filters.field)
+    total = query.count()
+    pages = max(1, math.ceil(total / ISSUES_PER_PAGE))
+    page = min(filters.page, pages)
+    start = (page - 1) * ISSUES_PER_PAGE
+    rows = query.order_by("table", "sheet", "row", "id")[start : start + ISSUES_PER_PAGE]
+    return IssuePageOut(
+        issues=[
+            IssueOut(
+                id=i.id,
+                table=i.table,
+                sheet=i.sheet,
+                row=i.row,
+                column=i.column,
+                field=i.field,
+                severity=i.severity,
+                code=i.code,
+                message=i.message,
+                suggestion=i.suggestion,
+                value=i.value,
+            )
+            for i in rows
+        ],
+        total=total,
+        page=page,
+        pages=pages,
+    )
+
+
+@router.post("/b/{business_id}/uploads/{upload_id}/confirm", response=ValidationOut)
+@workspace(Perm.MANAGE_DATASETS)
+def confirm_upload(
+    request: HttpRequest, business_id: uuid.UUID, upload_id: uuid.UUID, payload: ConfirmIn
+) -> ValidationOut:
+    with transaction.atomic():
+        upload = _upload(upload_id, lock=True)
+        try:
+            service.confirm(upload, _user(request).pk, payload.exclude_error_rows)
+        except UploadError as exc:
+            _raise(exc)
+    return _validation_out(upload)

@@ -478,6 +478,156 @@ export const uploads = {
     apiRequest<null>(up(id, `/${uploadId}/files/${fileId}`), { method: "DELETE" }),
 };
 
+// --- Mapping and validation (M4) ------------------------------------------------
+
+export type FieldType = "id" | "text" | "category" | "number" | "date" | "datetime";
+
+export type SchemaField = {
+  key: string;
+  label: string;
+  required: boolean;
+  type: FieldType;
+  synonyms: string[];
+};
+
+export type SchemaTable = {
+  key: string;
+  label: string;
+  description: string;
+  required: boolean;
+  fields: SchemaField[];
+};
+
+export type MappingSheet = {
+  file_id: string;
+  file_name: string;
+  sheet: string;
+  row_count: number;
+  columns: { name: string; type: string; samples: CellValue[] }[];
+};
+
+export type MappingEntry = {
+  file_id: string;
+  sheet: string;
+  table: string | null;
+  columns: Record<string, string | null>;
+  source?: "current" | "saved" | "detected" | "none";
+};
+
+export type MappingProblem = {
+  file_id: string | null;
+  sheet: string | null;
+  table: string;
+  field: string | null;
+  message: string;
+};
+
+export type MappingView = {
+  can_edit: boolean;
+  tables: SchemaTable[];
+  sheets: MappingSheet[];
+  entries: MappingEntry[];
+  problems: MappingProblem[];
+};
+
+export type IssueGroup = {
+  table: string;
+  table_label: string;
+  field: string;
+  field_label: string;
+  code: string;
+  severity: "error" | "warning";
+  count: number;
+  stored: number;
+  action: string;
+  samples: { sheet: string; row: number }[];
+};
+
+export type QualityTable = {
+  table: string;
+  label: string;
+  sheets: { file_id: string; file_name: string; sheet: string }[];
+  received: number;
+  valid: number;
+  warnings: number;
+  errors: number;
+  unmatched_columns: string[];
+  unmapped_fields: { key: string; label: string }[];
+};
+
+export type QualitySummary = {
+  module: string;
+  module_version: string;
+  totals: { received: number; valid: number; warnings: number; errors: number };
+  tables: QualityTable[];
+  missing_tables: { table: string; label: string; description: string }[];
+  groups: IssueGroup[];
+  notes: string[];
+  unchecked: string[];
+};
+
+export type Validation = {
+  stage: UploadStage;
+  run_id: string | null;
+  job: Job | null;
+  can_retry: boolean;
+  summary: QualitySummary | null;
+  created_at: string | null;
+  finished_at: string | null;
+  confirmed_at: string | null;
+  confirmed_by_name: string;
+  exclude_error_rows: boolean;
+};
+
+export type ValidationIssue = {
+  id: number;
+  table: string;
+  sheet: string;
+  row: number | null;
+  column: string;
+  field: string;
+  severity: "error" | "warning";
+  code: string;
+  message: string;
+  suggestion: string;
+  value: string;
+};
+
+export type IssueFilters = { table?: string; severity?: string; code?: string; field?: string };
+
+export const validation = {
+  mapping: (id: string, uploadId: string) =>
+    apiRequest<MappingView>(up(id, `/${uploadId}/mapping`)),
+  confirmMapping: (id: string, uploadId: string, entries: MappingEntry[]) =>
+    apiRequest<Validation>(up(id, `/${uploadId}/mapping`), {
+      method: "POST",
+      body: {
+        sheets: entries.map(({ file_id, sheet, table, columns }) => ({
+          file_id,
+          sheet,
+          table,
+          columns,
+        })),
+      },
+    }),
+  get: (id: string, uploadId: string) => apiRequest<Validation>(up(id, `/${uploadId}/validation`)),
+  retry: (id: string, uploadId: string) =>
+    apiRequest<Validation>(up(id, `/${uploadId}/validation`), { method: "POST" }),
+  issues: (id: string, uploadId: string, filters: IssueFilters, page = 1) => {
+    const query = new URLSearchParams({ page: String(page) });
+    for (const [key, value] of Object.entries(filters))
+      if (value !== undefined && value !== "") query.set(key, value);
+    return apiRequest<{ issues: ValidationIssue[]; total: number; page: number; pages: number }>(
+      up(id, `/${uploadId}/validation/issues?${query.toString()}`),
+    );
+  },
+  confirm: (id: string, uploadId: string, excludeErrorRows: boolean) =>
+    apiRequest<Validation>(up(id, `/${uploadId}/confirm`), {
+      method: "POST",
+      body: { exclude_error_rows: excludeErrorRows },
+    }),
+};
+
 /**
  * Send a file straight to storage with the short-lived signed URL the API
  * gave us. XMLHttpRequest rather than fetch, because only it reports upload

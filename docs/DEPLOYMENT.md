@@ -113,7 +113,7 @@ Every deploy runs `manage.py check_db_role` and fails on purpose if `DATABASE_UR
 3. After the first deploy, `https://<service>.onrender.com/api/health/ready` should return `"status": "ok"`.
 4. Background jobs: staging has no worker (Render's free plan has none), so `render.yaml` sets `JOB_RUNNER=thread`: file inspection runs in a background thread of the API process and the page shows its progress. If the API restarts mid-job, the file shows "Try again". When the paid worker is added (uncomment `profitpilot-worker-staging`, about $7/month), set `JOB_RUNNER=celery` on both services.
 
-   Upload limits (all optional): `UPLOAD_MAX_FILE_MB` (50), `UPLOAD_MAX_FILES_PER_UPLOAD` (20), `UPLOAD_MAX_ROWS_PER_SHEET` (500000), `UPLOAD_MAX_COLUMNS` (200), `UPLOAD_MAX_SHEETS` (50), `UPLOAD_MAX_UNCOMPRESSED_MB` (400), `UPLOAD_PENDING_TTL_HOURS` (24). The free instance has 512 MB of memory, so raise the size limits only with a bigger instance.
+   Upload limits (all optional): `UPLOAD_MAX_FILE_MB` (50), `UPLOAD_MAX_FILES_PER_UPLOAD` (20), `UPLOAD_MAX_ROWS_PER_SHEET` (500000), `UPLOAD_MAX_COLUMNS` (200), `UPLOAD_MAX_SHEETS` (50), `UPLOAD_MAX_UNCOMPRESSED_MB` (400), `UPLOAD_PENDING_TTL_HOURS` (24), `VALIDATION_MAX_ROWS` (150000 rows per data check, about 1.3 KB of memory each while it runs). The free instance has 512 MB of memory, so raise the size limits only with a bigger instance.
 
 ## 5. Vercel (web)
 

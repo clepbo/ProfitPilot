@@ -270,7 +270,7 @@ class AuditEvent(models.Model):
 
 class UploadStage(models.TextChoices):
     """The stages a data upload moves through (docs/ARCHITECTURE.md section 4).
-    M3 covers the first two; later milestones add the rest."""
+    M3 covers the first two, M4 mapped to confirmed; M5 adds the rest."""
 
     UPLOADED = "uploaded", "Uploaded"
     INSPECTED = "inspected", "Inspected"
@@ -282,8 +282,12 @@ class UploadStage(models.TextChoices):
     FAILED = "failed", "Failed"
 
 
-# Files can be added, removed or replaced until processing starts.
-EDITABLE_STAGES = frozenset({UploadStage.UPLOADED, UploadStage.INSPECTED})
+# Files can be added, removed or replaced until the data is confirmed for
+# processing. Changing a file after mapping sends the upload back to
+# inspection and drops the validation results (corrections, issue #34).
+EDITABLE_STAGES = frozenset(
+    {UploadStage.UPLOADED, UploadStage.INSPECTED, UploadStage.MAPPED, UploadStage.VALIDATED}
+)
 
 
 class DataUpload(TenantModel):
@@ -295,6 +299,11 @@ class DataUpload(TenantModel):
     created_by_id = models.UUIDField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(default=timezone.now)
+    # The confirmed column mapping (core/validation/mapping.py):
+    # {"sheets": [{"file_id", "sheet", "table", "columns": {column: field}}]}
+    mapping = models.JSONField(null=True, blank=True)
+    mapped_at = models.DateTimeField(null=True, blank=True)
+    mapped_by_id = models.UUIDField(null=True, blank=True)
 
     class Meta(TenantModel.Meta):
         indexes: ClassVar = [models.Index(fields=["business", "-created_at"])]
@@ -381,6 +390,92 @@ class Job(TenantModel):
 
     def __str__(self) -> str:
         return f"{self.kind} {self.target} ({self.status})"
+
+
+# --- Mapping and validation (M4) ----------------------------------------------------
+
+
+class SavedMapping(TenantModel):
+    """A confirmed mapping for one sheet layout (its set of column names),
+    reused for the next upload with the same columns (issue #30)."""
+
+    id = models.BigAutoField(primary_key=True)
+    module_key = models.CharField(max_length=32)
+    signature = models.CharField(max_length=64)
+    # Empty when the person chose not to use sheets like this one.
+    table = models.CharField(max_length=64, blank=True)
+    # Normalised column name -> field key (or null for "don't use").
+    columns = models.JSONField(default=dict)
+    updated_by_id = models.UUIDField(null=True, blank=True)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantModel.Meta):
+        constraints: ClassVar = [
+            models.UniqueConstraint(
+                fields=["business", "module_key", "signature"], name="core_savedmapping_unique"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"saved mapping {self.signature[:8]} -> {self.table or '(ignored)'}"
+
+
+class ValidationRun(TenantModel):
+    """One validation of an upload's mapped data. Only the latest run of an
+    upload is kept; its issues are derived data and are rebuilt on demand."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    upload = models.ForeignKey(DataUpload, on_delete=models.CASCADE, related_name="+")
+    mapping = models.JSONField()
+    module_version = models.CharField(max_length=32)
+    # Totals, per-table counts, issue groups and notes (engine.Result.summary).
+    summary = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    # The confirm step (issue #34).
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    confirmed_by_id = models.UUIDField(null=True, blank=True)
+    # The person chose to leave rows with errors out of processing.
+    exclude_error_rows = models.BooleanField(default=False)
+
+    class Meta(TenantModel.Meta):
+        indexes: ClassVar = [models.Index(fields=["business", "upload", "-created_at"])]
+
+    def __str__(self) -> str:
+        return f"validation {self.id}"
+
+
+class ValidationIssue(TenantModel):
+    """One problem found in the data: where, how serious, what to do. The
+    source file is never changed (issue #32)."""
+
+    class Severity(models.TextChoices):
+        ERROR = "error", "Needs correction"
+        WARNING = "warning", "Warning"
+
+    id = models.BigAutoField(primary_key=True)
+    run = models.ForeignKey(ValidationRun, on_delete=models.CASCADE, related_name="issues")
+    table = models.CharField(max_length=64)
+    file_id = models.UUIDField(null=True, blank=True)
+    sheet = models.CharField(max_length=255)
+    # The row as numbered in the spreadsheet; empty for a whole column.
+    row = models.PositiveIntegerField(null=True, blank=True)
+    column = models.CharField(max_length=255, blank=True)
+    field = models.CharField(max_length=64, blank=True)
+    severity = models.CharField(max_length=8, choices=Severity.choices)
+    code = models.CharField(max_length=32)
+    message = models.TextField()
+    suggestion = models.TextField(blank=True)
+    # The offending cell, shortened, so the person can find it.
+    value = models.CharField(max_length=100, blank=True)
+
+    class Meta(TenantModel.Meta):
+        indexes: ClassVar = [
+            models.Index(fields=["run", "table", "severity", "row"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.severity} {self.code} at {self.sheet}:{self.row}"
 
 
 class StorageUsage(models.Model):
