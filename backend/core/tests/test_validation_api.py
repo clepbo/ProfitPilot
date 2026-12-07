@@ -385,3 +385,79 @@ def test_one_data_check_at_a_time(
     second = call(client, "POST", f"/b/{bid}/uploads/{uid}/mapping", body)
     assert second.status_code == 409
     assert "already running" in second.json()["detail"]
+
+
+def test_download_rows_to_fix_and_merge_categories(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    data = _workbook(
+        [*ORDERS, ["A-4", "@SUM(1)", "OUT-1", 10]],
+    )
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, data)
+    view = _mapping(client, bid, uid)
+    assert view["recognised"] is False or view["problems"] == []
+    assert _confirm_mapping(client, capture, bid, uid, view["entries"]).status_code == 200
+
+    response = client.get(f"/api/b/{bid}/uploads/{uid}/validation/issues.csv?severity=error")
+    assert response.status_code == 200
+    assert response["Content-Type"].startswith("text/csv")
+    assert "attachment" in response["Content-Disposition"]
+    text = response.content.decode("utf-8-sig")
+    lines = text.strip().splitlines()
+    assert lines[0].startswith("Table,Sheet,Row,Column,Value,Problem")
+    assert any("Orders,Orders,3,order_date,31/06/2026" in line for line in lines)
+    # A cell quoted from the upload can't run as a formula in Excel.
+    assert ",'@SUM(1)," in text and ",@SUM(1)," not in text
+
+    bogus = call(
+        client,
+        "POST",
+        f"/b/{bid}/uploads/{uid}/confirm",
+        {"exclude_error_rows": True, "merge_categories": ["orders.channel.nope"]},
+    )
+    assert bogus.status_code == 422
+
+
+def test_merge_categories_is_recorded(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    products: list[list[Any]] = [
+        ["product_id", "product_name", "price", "category"],
+        ["P-1", "Rice", 1000, "Drinks"],
+        ["P-2", "Coke", 500, "drinks"],
+        ["P-3", "Malt", 500, "Beverages"],
+    ]
+    import io
+
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheets: list[tuple[str, list[list[Any]]]] = [
+        ("Orders", [ORDERS[0], ORDERS[1]]),
+        ("Order items", ITEMS[:2]),
+        ("Products", products),
+    ]
+    for index, (title, rows) in enumerate(sheets):
+        sheet = workbook.active if index == 0 else workbook.create_sheet()
+        assert sheet is not None
+        sheet.title = title
+        for row in rows:
+            sheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, buffer.getvalue())
+    view = _mapping(client, bid, uid)
+    assert view["recognised"] is True
+    assert _confirm_mapping(client, capture, bid, uid, view["entries"]).status_code == 200
+    summary = _validation(client, bid, uid)["summary"]
+    assert summary["totals"]["errors"] == 0
+    group = summary["category_groups"][0]
+    done = call(
+        client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {"merge_categories": [group["id"]]}
+    )
+    assert done.status_code == 200, done.content
+    merge = done.json()["decisions"]["merge_categories"][0]
+    assert merge["into"] == "Drinks"
+    assert sorted(merge["from"]) == ["Beverages", "drinks"]

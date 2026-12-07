@@ -107,6 +107,8 @@ class _Collector:
                 "severity": issue.severity,
                 "count": 0,
                 "action": action,
+                # The first problem's wording, for a short explanation.
+                "message": issue.message,
                 "samples": [],
             }
         group["count"] += 1
@@ -137,6 +139,9 @@ class _Validator:
         self.out = _Collector()
         self.notes: list[str] = []
         self.unchecked: list[str] = []
+        # Spelling variants of one category, which the person can choose to
+        # treat as one at the confirm step.
+        self.category_groups: list[dict[str, Any]] = []
 
     # --- helpers ----------------------------------------------------------------
 
@@ -463,6 +468,21 @@ class _Validator:
                     )
                 if not preferred:
                     continue
+                for key, spelling in preferred.items():
+                    self.category_groups.append(
+                        {
+                            "id": f"{table.spec.key}.{spec.key}.{key}",
+                            "table": table.spec.key,
+                            "table_label": table.spec.label,
+                            "field": spec.key,
+                            "field_label": spec.label,
+                            "preferred": spelling,
+                            "variants": [
+                                {"text": text, "count": count}
+                                for text, count in spellings[key].most_common()
+                            ],
+                        }
+                    )
                 for record in table.records:
                     raw = record.raw.get(spec.key)
                     if values.is_blank(raw):
@@ -590,6 +610,7 @@ class _Validator:
             "groups": groups,
             "notes": self.notes,
             "unchecked": sorted(set(self.unchecked)),
+            "category_groups": self.category_groups,
         }
 
 
