@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { formatBytes, uploads, type DataUpload, type StorageUse } from "@/lib/api";
 import { Notice, Spinner } from "../auth/ui";
-import { ArrowRightIcon, PlusIcon, UploadIcon } from "../ui/icons";
+import { ArrowRightIcon } from "../ui/icons";
+import { DropZone } from "./DropZone";
+import { handOff } from "./handoff";
 import { PageHeader, Panel } from "../ui/PageHeader";
 import { useWorkspace } from "../workspace/WorkspaceShell";
 import { stageLabel, TONE_CLASSES } from "./labels";
@@ -61,12 +63,16 @@ export function UploadsPage() {
     };
   }, [business.id, allowed]);
 
-  async function startUpload() {
+  // Choosing files starts the upload: create it, hand the files over and
+  // open it, where they are sent with progress shown.
+  async function startUpload(files: File[]) {
     setCreating(true);
     setError("");
     const result = await uploads.create(business.id);
-    if (result.ok) router.push(`/b/${business.id}/data/${result.data.id}`);
-    else {
+    if (result.ok) {
+      handOff(result.data.id, files);
+      router.push(`/b/${business.id}/data/${result.data.id}`);
+    } else {
       setError(result.error);
       setCreating(false);
     }
@@ -82,26 +88,19 @@ export function UploadsPage() {
       </div>
     );
 
-  const newButton = (
-    <button
-      type="button"
-      className="btn btn-primary"
-      onClick={startUpload}
-      disabled={creating}
-      aria-busy={creating}
-    >
-      {creating ? <Spinner /> : <PlusIcon width={18} height={18} />}
-      New upload
-    </button>
-  );
-
   return (
     <div className="max-w-5xl">
       <PageHeader
         title="Data uploads"
-        description="Upload Excel or CSV exports of your business data. We check each file and show you what we found before anything is processed."
-        actions={list && list.length > 0 ? newButton : undefined}
+        description="Add the Excel or CSV files you export from your systems. We check them and tell you if anything needs fixing."
       />
+      <section className="card mb-8 p-5 sm:p-6">
+        <DropZone
+          onFiles={(files) => void startUpload(files)}
+          busy={creating}
+          title={creating ? "Starting your upload…" : "Drag your files here, or choose files"}
+        />
+      </section>
       {error ? (
         <div className="mb-6">
           <Notice tone="error">{error}</Notice>
@@ -114,25 +113,9 @@ export function UploadsPage() {
         </p>
       ) : null}
 
-      {list && list.length === 0 ? (
-        <section className="card flex flex-col items-center gap-4 px-6 py-14 text-center">
-          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">
-            <UploadIcon width={24} height={24} />
-          </span>
-          <div>
-            <h2 className="text-lg font-semibold">No data yet</h2>
-            <p className="mt-1 max-w-md text-sm text-fg-muted">
-              Start an upload and add one or more .xlsx or .csv files. Workbooks can hold several
-              sheets, one per table.
-            </p>
-          </div>
-          {newButton}
-        </section>
-      ) : null}
-
       {list && list.length > 0 ? (
         <div className="flex flex-col gap-6">
-          <Panel>
+          <Panel title="Earlier uploads">
             <ul className="-my-3 divide-y divide-line">
               {list.map((u) => (
                 <li key={u.id}>

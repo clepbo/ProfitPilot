@@ -1,14 +1,22 @@
 import type { FileStatus, UploadStage } from "@/lib/api";
 
-/** The stages a data upload moves through, in order (docs/ARCHITECTURE.md §4). */
-export const STAGES: { key: UploadStage; label: string; hint: string }[] = [
-  { key: "uploaded", label: "Uploaded", hint: "Files received" },
-  { key: "inspected", label: "Inspected", hint: "Sheets and columns read" },
-  { key: "mapped", label: "Mapped", hint: "Columns matched to fields" },
-  { key: "validated", label: "Validated", hint: "Data quality checked" },
-  { key: "confirmed", label: "Confirmed", hint: "Warnings accepted" },
-  { key: "processed", label: "Processed", hint: "Metrics calculated" },
-  { key: "ready", label: "Ready", hint: "Dashboard available" },
+/** The stages a data upload moves through, in order (docs/ARCHITECTURE.md §4),
+ * with the plain words an owner sees. */
+export const STAGES: { key: UploadStage; label: string }[] = [
+  { key: "uploaded", label: "Reading files" },
+  { key: "inspected", label: "Files added" },
+  { key: "mapped", label: "Checking data" },
+  { key: "validated", label: "Data checked" },
+  { key: "confirmed", label: "Confirmed" },
+  { key: "processed", label: "Preparing reports" },
+  { key: "ready", label: "Ready" },
+];
+
+/** The three steps a person sees, and the last stage of each. */
+export const STEPS: { label: string; until: UploadStage }[] = [
+  { label: "Add your files", until: "inspected" },
+  { label: "Check your data", until: "confirmed" },
+  { label: "See your reports", until: "ready" },
 ];
 
 export function stageLabel(stage: UploadStage): string {
@@ -18,11 +26,11 @@ export function stageLabel(stage: UploadStage): string {
 
 export const FILE_STATUS: Record<FileStatus, { label: string; tone: Tone }> = {
   awaiting_upload: { label: "Uploading", tone: "busy" },
-  uploaded: { label: "Queued", tone: "busy" },
-  inspecting: { label: "Inspecting", tone: "busy" },
-  inspected: { label: "Ready to map", tone: "ok" },
-  rejected: { label: "Rejected", tone: "error" },
-  failed: { label: "Failed", tone: "error" },
+  uploaded: { label: "Reading", tone: "busy" },
+  inspecting: { label: "Reading", tone: "busy" },
+  inspected: { label: "Uploaded", tone: "ok" },
+  rejected: { label: "Can't be used", tone: "error" },
+  failed: { label: "Couldn't read", tone: "error" },
 };
 
 export type Tone = "ok" | "busy" | "error" | "neutral";

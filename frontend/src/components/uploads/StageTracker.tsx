@@ -1,46 +1,41 @@
 import type { UploadStage } from "@/lib/api";
 import { CheckIcon } from "../ui/icons";
-import { STAGES } from "./labels";
+import { STAGES, STEPS } from "./labels";
 
-/** The upload's progress through every stage, current one highlighted. */
+/** Three plain steps: add files, check data, see reports. */
 export function StageTracker({ stage }: { stage: UploadStage }) {
-  const failed = stage === "failed";
-  const current = failed ? -1 : STAGES.findIndex((s) => s.key === stage);
+  const reached = STAGES.findIndex((s) => s.key === stage);
+  const done = (until: UploadStage) =>
+    stage !== "failed" && reached >= STAGES.findIndex((s) => s.key === until);
+  const active = STEPS.findIndex((s) => !done(s.until));
   return (
     <ol
       aria-label="Upload progress"
-      className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7"
+      className="flex flex-wrap items-center gap-x-2 gap-y-2 text-sm"
     >
-      {STAGES.map((s, index) => {
-        // `stage` is the last stage reached; the next one is where work happens.
-        const done = index <= current;
-        const active = index === current + 1;
+      {STEPS.map((step, index) => {
+        const complete = done(step.until);
+        const current = index === active;
         return (
           <li
-            key={s.key}
-            aria-current={active ? "step" : undefined}
-            className={`flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm ${
-              active
-                ? "border-brand-300 bg-brand-50/60 dark:border-brand-800 dark:bg-brand-900/20"
-                : "border-line"
-            }`}
+            key={step.label}
+            aria-current={current ? "step" : undefined}
+            className="flex items-center gap-2"
           >
+            {index > 0 ? <span className="h-px w-6 bg-line-strong sm:w-10" aria-hidden /> : null}
             <span
-              className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
-                done
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                complete
                   ? "bg-brand-600 text-white"
-                  : active
+                  : current
                     ? "border-2 border-brand-500 text-brand-700 dark:text-brand-300"
                     : "border border-line-strong text-fg-muted"
               }`}
             >
-              {done ? <CheckIcon width={12} height={12} strokeWidth={3} /> : index + 1}
+              {complete ? <CheckIcon width={13} height={13} strokeWidth={3} /> : index + 1}
             </span>
-            <span className="min-w-0">
-              <span className={`block font-medium ${done || active ? "" : "text-fg-muted"}`}>
-                {s.label}
-              </span>
-              <span className="block text-xs text-fg-muted">{s.hint}</span>
+            <span className={current ? "font-semibold" : complete ? "" : "text-fg-muted"}>
+              {step.label}
             </span>
           </li>
         );
