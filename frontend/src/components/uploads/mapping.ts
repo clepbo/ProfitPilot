@@ -1,4 +1,4 @@
-import type { MappingEntry, MappingProblem, SchemaTable } from "@/lib/api";
+import type { MappingEntry, MappingProblem, SchemaField, SchemaTable } from "@/lib/api";
 
 /**
  * What stops a mapping from being confirmed. Mirrors
@@ -79,3 +79,49 @@ export function guessField(column: string, table: SchemaTable): string | null {
 }
 
 export const SEVERITY_LABEL = { error: "Needs correction", warning: "Warning" } as const;
+
+/** The next thing we must ask, in the order a person would answer it. */
+export type MatchQuestion =
+  | { kind: "table"; table: SchemaTable; sheets: number[] }
+  | { kind: "field"; entry: number; table: SchemaTable; field: SchemaField; columns: string[] };
+
+export function questions(tables: SchemaTable[], entries: MappingEntry[]): MatchQuestion[] {
+  const found: MatchQuestion[] = [];
+  for (const problem of mappingProblems(tables, entries)) {
+    const table = tables.find((t) => t.key === problem.table);
+    if (!table) continue;
+    if (!problem.sheet) {
+      // A required table nobody holds: offer the sheets not used yet. With
+      // none, the file is missing and only adding it helps.
+      const free = entries.map((e, i) => (e.table ? -1 : i)).filter((i) => i >= 0);
+      found.push({ kind: "table", table, sheets: free });
+      continue;
+    }
+    const index = entries.findIndex(
+      (e) => e.sheet === problem.sheet && e.file_id === problem.file_id,
+    );
+    const entry = entries[index];
+    const field = table.fields.find((f) => f.key === problem.field);
+    if (!entry || !field) continue;
+    const picked = Object.entries(entry.columns)
+      .filter(([, value]) => value === field.key)
+      .map(([name]) => name);
+    found.push({
+      kind: "field",
+      entry: index,
+      table,
+      field,
+      columns: picked.length > 1 ? picked : Object.keys(entry.columns),
+    });
+  }
+  // Questions about the sheets we have come before missing files.
+  return [...found.filter((q) => q.kind === "field"), ...found.filter((q) => q.kind === "table")];
+}
+
+/** Answer a field question: this column holds the field, and no other does. */
+export function answerField(entry: MappingEntry, field: string, column: string): MappingEntry {
+  const columns = { ...entry.columns };
+  for (const [name, value] of Object.entries(columns)) if (value === field) columns[name] = null;
+  columns[column] = field;
+  return { ...entry, columns };
+}

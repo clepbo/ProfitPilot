@@ -34,6 +34,9 @@ services:
         value: https://profitpilot-git-staging-profit-pilot6.vercel.app
       - key: EMAIL_URL
         sync: false
+      # AI column matching; leave empty to keep it off.
+      - key: ANTHROPIC_API_KEY
+        sync: false
       - key: DEFAULT_FROM_EMAIL
         sync: false
       - key: EMAIL_DELIVERY

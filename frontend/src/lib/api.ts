@@ -592,7 +592,7 @@ export type Validation = {
   confirmed_at: string | null;
   confirmed_by_name: string;
   exclude_error_rows: boolean;
-  decisions: { merge_categories?: { id: string; into: string; from: string[] }[] };
+  decisions: { merge_categories?: { id: string; into: string; from: string[] }[]; auto?: boolean };
 };
 
 export type ValidationIssue = {
