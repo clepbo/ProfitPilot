@@ -9,19 +9,15 @@ import {
   type MappingEntry,
   type MappingSheet,
   type MappingView,
+  type SchemaField,
   type SchemaTable,
 } from "@/lib/api";
+import { CheckIcon } from "../ui/icons";
 import { Notice, Spinner } from "../auth/ui";
 import { PageHeader, Panel } from "../ui/PageHeader";
 import { useWorkspace } from "../workspace/WorkspaceShell";
 import { TONE_CLASSES } from "./labels";
 import { guessField, mappingProblems, withTable } from "./mapping";
-
-const SOURCE_LABEL: Record<string, string> = {
-  current: "Your mapping",
-  saved: "Saved from last time",
-  detected: "Suggested",
-};
 
 function sample(value: CellValue): string {
   if (value === null) return "";
@@ -97,38 +93,31 @@ export function MappingPage() {
   const confident = view.entries.map(sheetKey).filter((k) => !attention.includes(k));
   const showFile = new Set(view.sheets.map((s) => s.file_id)).size > 1;
 
-  function renderSheet(entry: MappingEntry, index: number) {
-    const sheet = view?.sheets.find((s) => s.file_id === entry.file_id && s.sheet === entry.sheet);
-    if (!view || !sheet) return null;
-    return (
-      <SheetMapping
-        key={sheetKey(entry)}
-        sheet={sheet}
-        entry={entry}
-        tables={view.tables}
-        disabled={!view.can_edit}
-        showFile={showFile}
-        onChange={(next) => update(index, next)}
-      />
-    );
-  }
+  const order = [...attention, ...confident];
+  const rows = order
+    .map((key) => entries.findIndex((e) => sheetKey(e) === key))
+    .filter((index) => index >= 0);
 
   return (
-    <div className="max-w-6xl pb-28">
+    <div className="max-w-5xl pb-28">
       <PageHeader
         title="Match your columns"
-        description="We matched what we could. Answer what's left, then we check your data."
+        description={
+          attention.length
+            ? "We matched most of it. Answer the questions below and we'll check your data."
+            : "Everything is matched. Have a look, then we'll check your data."
+        }
         actions={
           <Link href={back} className="btn btn-secondary">
-            Back to upload
+            Back
           </Link>
         }
       />
       {!view.can_edit ? (
         <div className="mb-6">
           <Notice tone="info">
-            This mapping can&apos;t be changed now: the data was already confirmed, or files are
-            still being read.
+            This can&apos;t be changed now: the data was already confirmed, or files are still being
+            read.
           </Notice>
         </div>
       ) : null}
@@ -136,32 +125,38 @@ export function MappingPage() {
       <div className="flex flex-col gap-6">
         {missingTables.length ? (
           <Notice tone="error">
-            We couldn&apos;t find {missingTables.map((t) => t.label).join(", ")}. Choose the sheet
-            that holds {missingTables.length === 1 ? "it" : "them"} below.
+            We couldn&apos;t find your{" "}
+            {missingTables.map((t) => t.label.toLowerCase()).join(" or ")}.{" "}
+            {entries.some((e) => !e.table)
+              ? "If a sheet below has them, pick it in its list. Otherwise go back and add the file that has them."
+              : "Go back and add the file that has them with Add more files."}
           </Notice>
         ) : null}
 
-        {attention.length ? (
-          <h2 className="text-sm font-semibold text-fg-muted">
-            {attention.length === 1 ? "This sheet needs" : "These sheets need"} your answer
-          </h2>
-        ) : null}
-        {entries.map((entry, index) =>
-          attention.includes(sheetKey(entry)) ? renderSheet(entry, index) : null,
-        )}
-        {confident.length ? (
-          <details open={attention.length === 0}>
-            <summary className="cursor-pointer text-sm font-medium text-fg-muted hover:text-fg">
-              {confident.length} {confident.length === 1 ? "sheet" : "sheets"} matched automatically
-              {attention.length ? ": show them" : ""}
-            </summary>
-            <div className="mt-4 flex flex-col gap-6">
-              {entries.map((entry, index) =>
-                confident.includes(sheetKey(entry)) ? renderSheet(entry, index) : null,
-              )}
-            </div>
-          </details>
-        ) : null}
+        <Panel title="Your sheets">
+          <ul className="-my-4 divide-y divide-line">
+            {rows.map((index) => {
+              const entry = entries[index];
+              if (!entry) return null;
+              const sheet = view.sheets.find(
+                (x) => x.file_id === entry.file_id && x.sheet === entry.sheet,
+              );
+              if (!sheet) return null;
+              return (
+                <SheetRow
+                  key={sheetKey(entry)}
+                  sheet={sheet}
+                  entry={entry}
+                  unsure={attention.includes(sheetKey(entry))}
+                  tables={view.tables}
+                  disabled={!view.can_edit}
+                  showFile={showFile}
+                  onChange={(next) => update(index, next)}
+                />
+              );
+            })}
+          </ul>
+        </Panel>
       </div>
 
       {view.can_edit ? (
@@ -209,9 +204,66 @@ function sheetKey(entry: MappingEntry): string {
   return `${entry.file_id}:${entry.sheet}`;
 }
 
-function SheetMapping({
+/** One column question: which column holds a field we need. */
+function Question({
   sheet,
   entry,
+  field,
+  choices,
+  disabled,
+  onChange,
+}: {
+  sheet: MappingSheet;
+  entry: MappingEntry;
+  field: SchemaField;
+  choices: string[];
+  disabled: boolean;
+  onChange: (entry: MappingEntry) => void;
+}) {
+  const id = `q-${entry.file_id}-${entry.sheet}-${field.key}`;
+  // Answered questions disappear (the sheet shows "Matched"), so this
+  // control always starts empty.
+  return (
+    <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4">
+      <label htmlFor={id} className="text-sm font-medium sm:w-72">
+        {choices.length < sheet.columns.length
+          ? `${field.label} is picked twice. Which column is it?`
+          : `Which column has the ${field.label}?`}
+      </label>
+      <select
+        id={id}
+        className="input py-1.5 sm:max-w-md"
+        value=""
+        disabled={disabled}
+        onChange={(e) => {
+          const columns = { ...entry.columns };
+          for (const [name, value] of Object.entries(columns))
+            if (value === field.key) columns[name] = null;
+          if (e.target.value) columns[e.target.value] = field.key;
+          onChange({ ...entry, columns });
+        }}
+      >
+        <option value="">Choose a column</option>
+        {sheet.columns
+          .filter((c) => choices.includes(c.name))
+          .map((c) => {
+            const samples = c.samples.map(sample).filter(Boolean).slice(0, 2).join(", ");
+            return (
+              <option key={c.name} value={c.name}>
+                {c.name}
+                {samples ? ` (e.g. ${samples})` : ""}
+              </option>
+            );
+          })}
+      </select>
+    </div>
+  );
+}
+
+function SheetRow({
+  sheet,
+  entry,
+  unsure,
   tables,
   disabled,
   showFile,
@@ -219,127 +271,193 @@ function SheetMapping({
 }: {
   sheet: MappingSheet;
   entry: MappingEntry;
+  unsure: boolean;
   tables: SchemaTable[];
   disabled: boolean;
   showFile: boolean;
   onChange: (entry: MappingEntry) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const table = tables.find((t) => t.key === entry.table);
   const selectId = `table-${entry.file_id}-${entry.sheet}`;
-  const chosen = new Set(Object.values(entry.columns).filter(Boolean));
-  const missing = table?.fields.filter((f) => f.required && !chosen.has(f.key)) ?? [];
-  const source = entry.source ? SOURCE_LABEL[entry.source] : undefined;
+  const questions = table
+    ? mappingProblems([table], [entry]).flatMap((p) => {
+        const field = table.fields.find((f) => f.key === p.field);
+        if (!field) return [];
+        const picked = Object.entries(entry.columns)
+          .filter(([, value]) => value === field.key)
+          .map(([name]) => name);
+        return [{ field, choices: picked.length > 1 ? picked : sheet.columns.map((c) => c.name) }];
+      })
+    : [];
+  const matched = Object.values(entry.columns).filter(Boolean).length;
 
   return (
-    <Panel
-      title={entry.sheet}
-      description={`${showFile ? `${sheet.file_name} · ` : ""}${sheet.row_count.toLocaleString()} rows · ${sheet.columns.length} columns`}
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          {source && entry.table ? (
-            <span className={`badge ${TONE_CLASSES.neutral}`}>{source}</span>
-          ) : null}
-          <label htmlFor={selectId} className="sr-only">
-            What {entry.sheet} holds
-          </label>
-          <select
-            id={selectId}
-            className="input w-auto py-1.5"
-            value={entry.table ?? ""}
-            disabled={disabled}
-            onChange={(e) =>
-              onChange(
-                withTable(
-                  entry,
-                  tables.find((t) => t.key === e.target.value),
-                  guessField,
-                ),
-              )
-            }
-          >
-            <option value="">Don&apos;t use this sheet</option>
-            {tables.map((t) => (
-              <option key={t.key} value={t.key}>
-                {t.label}
-                {t.required ? " (required)" : ""}
-              </option>
-            ))}
-          </select>
-        </div>
-      }
-    >
-      {!table ? (
+    <li className="flex flex-col gap-3 py-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium">{entry.sheet}</span>
+          <span className="block text-sm text-fg-muted">
+            {showFile ? `${sheet.file_name} · ` : ""}
+            {sheet.row_count.toLocaleString()} rows
+            {table ? (
+              <>
+                {" · "}
+                <button
+                  type="button"
+                  className="link"
+                  aria-expanded={open}
+                  onClick={() => setOpen((v) => !v)}
+                >
+                  {open ? "Hide columns" : `See ${matched} matched columns`}
+                </button>
+              </>
+            ) : null}
+          </span>
+        </span>
+        {!table ? (
+          <span className={`badge ${TONE_CLASSES.neutral}`}>Not used</span>
+        ) : questions.length ? (
+          <span className="badge bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+            {questions.length === 1 ? "1 question" : `${questions.length} questions`}
+          </span>
+        ) : (
+          <span className={`badge ${TONE_CLASSES.ok}`}>
+            <CheckIcon width={12} height={12} strokeWidth={3} /> Matched
+          </span>
+        )}
+        <label htmlFor={selectId} className="sr-only">
+          What {entry.sheet} holds
+        </label>
+        <select
+          id={selectId}
+          className="input w-auto py-1.5"
+          value={entry.table ?? ""}
+          disabled={disabled}
+          onChange={(e) =>
+            onChange(
+              withTable(
+                entry,
+                tables.find((t) => t.key === e.target.value),
+                guessField,
+              ),
+            )
+          }
+        >
+          <option value="">Don&apos;t use this sheet</option>
+          {tables.map((t) => (
+            <option key={t.key} value={t.key}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {table && unsure && !questions.length ? (
         <p className="text-sm text-fg-muted">
-          This sheet won&apos;t be used. Choose a table above if it holds data we need.
+          We think this is your {table.label.toLowerCase()}. Change it above if not.
         </p>
-      ) : (
-        <div className="flex flex-col gap-4">
-          {missing.length ? (
-            <Notice tone="error">
-              Choose a column for {missing.map((f) => f.label).join(", ")}.
-            </Notice>
-          ) : null}
-          <div className="-mx-5 overflow-x-auto sm:-mx-6">
-            <table className="w-full min-w-[560px] text-left text-sm">
-              <thead className="border-b border-line text-xs text-fg-muted">
-                <tr>
-                  <th scope="col" className="px-5 py-2 font-medium sm:px-6">
-                    Your column
-                  </th>
-                  <th scope="col" className="px-3 py-2 font-medium">
-                    Sample values
-                  </th>
-                  <th scope="col" className="px-5 py-2 font-medium sm:px-6">
-                    Use it as
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {sheet.columns.map((column) => {
-                  const value = entry.columns[column.name] ?? "";
-                  const id = `${selectId}-${column.name}`;
-                  return (
-                    <tr key={column.name}>
-                      <td className="px-5 py-2 font-medium sm:px-6">
-                        <label htmlFor={id}>{column.name}</label>
-                      </td>
-                      <td className="max-w-[260px] truncate px-3 py-2 text-fg-muted">
-                        {column.samples.map(sample).join(" · ") || "(empty)"}
-                      </td>
-                      <td className="px-5 py-1.5 sm:px-6">
-                        <select
-                          id={id}
-                          className={`input py-1.5 ${value ? "" : "text-fg-muted"}`}
-                          value={value}
-                          disabled={disabled}
-                          onChange={(e) =>
-                            onChange({
-                              ...entry,
-                              columns: { ...entry.columns, [column.name]: e.target.value || null },
-                            })
-                          }
-                        >
-                          <option value="">Don&apos;t use</option>
-                          {table.fields.map((f) => (
-                            <option key={f.key} value={f.key}>
-                              {f.label}
-                              {f.required ? " *" : ""}
-                              {chosen.has(f.key) && f.key !== value ? " (already chosen)" : ""}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <p className="text-xs text-fg-muted">
-            * required. Columns you don&apos;t use are ignored. Your file isn&apos;t changed.
-          </p>
+      ) : null}
+
+      {questions.length ? (
+        <div className="flex flex-col gap-3 rounded-lg bg-surface-muted px-4 py-3">
+          {questions.map((q) => (
+            <Question
+              key={q.field.key}
+              sheet={sheet}
+              entry={entry}
+              field={q.field}
+              choices={q.choices}
+              disabled={disabled}
+              onChange={onChange}
+            />
+          ))}
         </div>
-      )}
-    </Panel>
+      ) : null}
+
+      {table && open ? (
+        <ColumnTable
+          sheet={sheet}
+          entry={entry}
+          table={table}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      ) : null}
+    </li>
+  );
+}
+
+function ColumnTable({
+  sheet,
+  entry,
+  table,
+  disabled,
+  onChange,
+}: {
+  sheet: MappingSheet;
+  entry: MappingEntry;
+  table: SchemaTable;
+  disabled: boolean;
+  onChange: (entry: MappingEntry) => void;
+}) {
+  const chosen = new Set(Object.values(entry.columns).filter(Boolean));
+  const base = `col-${entry.file_id}-${entry.sheet}`;
+  return (
+    <div className="mt-3 overflow-x-auto rounded-lg border border-line">
+      <table className="w-full min-w-[520px] text-left text-sm">
+        <thead className="border-b border-line text-xs text-fg-muted">
+          <tr>
+            <th scope="col" className="px-4 py-2 font-medium">
+              Your column
+            </th>
+            <th scope="col" className="px-3 py-2 font-medium">
+              Example
+            </th>
+            <th scope="col" className="px-4 py-2 font-medium">
+              We use it as
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {sheet.columns.map((column) => {
+            const value = entry.columns[column.name] ?? "";
+            const id = `${base}-${column.name}`;
+            return (
+              <tr key={column.name}>
+                <td className="px-4 py-2 font-medium">
+                  <label htmlFor={id}>{column.name}</label>
+                </td>
+                <td className="max-w-[200px] truncate px-3 py-2 text-fg-muted">
+                  {column.samples.map(sample).find(Boolean) ?? ""}
+                </td>
+                <td className="px-4 py-1.5">
+                  <select
+                    id={id}
+                    className={`input py-1.5 ${value ? "" : "text-fg-muted"}`}
+                    value={value}
+                    disabled={disabled}
+                    onChange={(e) =>
+                      onChange({
+                        ...entry,
+                        columns: { ...entry.columns, [column.name]: e.target.value || null },
+                      })
+                    }
+                  >
+                    <option value="">Not needed</option>
+                    {table.fields.map((f) => (
+                      <option key={f.key} value={f.key}>
+                        {f.label}
+                        {chosen.has(f.key) && f.key !== value ? " (already picked)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
