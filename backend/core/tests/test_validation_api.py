@@ -54,6 +54,12 @@ def _workbook(orders: list[list[Any]] = ORDERS) -> bytes:
     return buffer.getvalue()
 
 
+@pytest.fixture(autouse=True)
+def ask_before_leaving_rows_out(settings: Any) -> None:
+    """Most tests walk the manual confirm step; the automatic one has its own test."""
+    settings.AUTO_EXCLUDE_MAX_SHARE = -1
+
+
 @pytest.fixture
 def owner() -> tuple[Any, dict[str, Any]]:
     _, client, business = owner_with_business()
@@ -461,3 +467,63 @@ def test_merge_categories_is_recorded(
     merge = done.json()["decisions"]["merge_categories"][0]
     assert merge["into"] == "Drinks"
     assert sorted(merge["from"]) == ["Beverages", "drinks"]
+
+
+def test_small_problems_are_left_out_without_asking(
+    owner: Any, s3: Any, settings: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    settings.AUTO_EXCLUDE_MAX_SHARE = 0.02
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(
+        owner, s3, capture, fixture_bytes("restaurant_sample_messy.xlsx"), "messy.xlsx"
+    )
+    view = _mapping(client, bid, uid)
+    assert _confirm_mapping(client, capture, bid, uid, view["entries"]).status_code == 200
+    result = _validation(client, bid, uid)
+    # 40 of 48,705 rows need correction: under 2%, so they're left out and
+    # the spellings merged, recorded as automatic.
+    assert result["stage"] == "confirmed"
+    assert result["exclude_error_rows"] is True
+    assert result["decisions"]["auto"] is True
+    assert result["decisions"]["merge_categories"]
+    with tenancy.scope(business_id=uuid.UUID(bid)):
+        event = AuditEvent.objects.filter(action="upload.confirmed").get()
+    assert event.data["automatic"] is True and event.data["excluded_error_rows"] is True
+
+
+def test_big_problems_still_ask(
+    owner: Any, s3: Any, settings: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    settings.AUTO_EXCLUDE_MAX_SHARE = 0.02
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
+    view = _mapping(client, bid, uid)
+    _confirm_mapping(client, capture, bid, uid, view["entries"])
+    # 4 of 7 rows have errors: the person decides.
+    assert _validation(client, bid, uid)["stage"] == "validated"
+
+
+def test_ai_fills_what_our_rules_missed(
+    owner: Any, s3: Any, settings: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    from core.validation import ai_match
+
+    settings.AI_MATCH_ENABLED = True
+    capture = django_capture_on_commit_callbacks
+    renamed = [["Txn", *ORDERS[0][1:]], *ORDERS[1:]]
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook(renamed))
+
+    def answer(module: Any, payload: str) -> dict[str, Any]:
+        assert '"Txn"' in payload and '"A-1"' in payload
+        return {
+            "sheets": [
+                {"sheet": 0, "table": "orders", "columns": [{"column": 0, "field": "order_id"}]}
+            ]
+        }
+
+    with mock.patch.object(ai_match, "_ask", side_effect=answer) as ask:
+        view = _mapping(client, bid, uid)
+    assert ask.called
+    orders = next(e for e in view["entries"] if e["sheet"] == "Orders")
+    assert orders["columns"]["Txn"] == "order_id"
+    assert view["problems"] == []

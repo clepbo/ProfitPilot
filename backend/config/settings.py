@@ -295,6 +295,14 @@ UPLOAD_PENDING_TTL_HOURS = env.int("UPLOAD_PENDING_TTL_HOURS", default=24)
 # Rows one validation reads into memory (about 1.3 KB each), across every
 # mapped sheet. Keeps a data check inside a small instance's memory.
 VALIDATION_MAX_ROWS = env.int("VALIDATION_MAX_ROWS", default=150_000)
+# AI-assisted column matching (core/validation/ai_match.py): on when an
+# Anthropic API key is set. Sends sheet and column names and a few sample
+# values per column, only when our rules leave something unsure.
+AI_MATCH_ENABLED = bool(env.str("ANTHROPIC_API_KEY", default="")) and DJANGO_ENV != "test"
+AI_MATCH_MODEL = env.str("AI_MATCH_MODEL", default="claude-opus-5-5")
+# Rows with errors are left out without asking when they are at most this
+# share of all rows; above it the person decides (2026-12-08).
+AUTO_EXCLUDE_MAX_SHARE = env.float("AUTO_EXCLUDE_MAX_SHARE", default=0.02)
 
 # --- Redis / Celery / cache -------------------------------------------------
 
