@@ -1,9 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { roleLabel } from "@/lib/api";
-import { CheckItem } from "../auth/ui";
-import { ArrowRightIcon, ChartIcon, ReportIcon, UploadIcon, UsersIcon } from "../ui/icons";
+import { useEffect, useState } from "react";
+import { roleLabel, uploads, type DataUpload } from "@/lib/api";
+import { CheckItem, Notice } from "../auth/ui";
+import { ArrowRightIcon, ChartIcon, FileIcon, ReportIcon, UsersIcon } from "../ui/icons";
+import { DropZone } from "../uploads/DropZone";
+import { useStartUpload } from "../uploads/UploadsPage";
 import { PageHeader, Panel } from "../ui/PageHeader";
 import { useWorkspace } from "./WorkspaceShell";
 
@@ -27,6 +30,23 @@ export function Overview() {
   const { business, user, can } = useWorkspace();
   const firstName = user?.full_name?.trim().split(/\s+/)[0];
   const base = `/b/${business.id}`;
+  const canUpload = can("manage_datasets");
+  const [list, setList] = useState<DataUpload[] | null>(null);
+
+  useEffect(() => {
+    if (!canUpload) return;
+    let cancelled = false;
+    void uploads.list(business.id).then((result) => {
+      if (!cancelled && result.ok) setList(result.data.uploads);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [business.id, canUpload]);
+
+  // Until reports exist, an upload counts as done once it's confirmed.
+  const done = list?.some((u) => ["confirmed", "processed", "ready"].includes(u.stage)) ?? false;
+  const unfinished = list?.find((u) => !["confirmed", "processed", "ready"].includes(u.stage));
 
   return (
     <div>
@@ -47,6 +67,17 @@ export function Overview() {
         }
       />
 
+      {canUpload && list && !done ? (
+        <FirstUpload businessName={business.name} unfinished={unfinished} base={base} />
+      ) : null}
+      {!canUpload ? (
+        <div className="mb-6">
+          <Notice tone="info">
+            Your figures appear here once an Owner or Analyst of {business.name} uploads data.
+          </Notice>
+        </div>
+      ) : null}
+
       <section aria-label="Key figures" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {METRICS.map((metric) => (
           <div key={metric.label} className="card p-5">
@@ -63,20 +94,15 @@ export function Overview() {
           description={`In ${business.currency}, once your first dataset is processed`}
           className="lg:col-span-2"
         >
-          <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-line-strong bg-surface-muted/50 px-6 py-10 text-center">
+          <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-line-strong bg-surface-muted/50 px-6 py-10 text-center">
             <span className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">
               <ChartIcon width={24} height={24} />
             </span>
-            <p className="font-medium">No data yet</p>
             <p className="max-w-sm text-sm text-fg-muted">
-              {can("manage_datasets")
-                ? "Upload your sales and cost data from Excel or CSV. Your charts and insights will appear here."
-                : "Charts will appear here once someone on your team uploads data."}
+              {done
+                ? "Your data is in. Charts appear here once reports are ready."
+                : "Your profit chart appears here after your first upload."}
             </p>
-            <span className="badge mt-1 bg-surface-muted text-fg-muted">
-              <UploadIcon width={14} height={14} className="mr-1" />
-              Data uploads are coming soon
-            </span>
           </div>
         </Panel>
 
@@ -103,11 +129,25 @@ export function Overview() {
                   <CheckItem done={false}>Invite your team</CheckItem>
                 )}
               </li>
-              <li className="text-fg-muted">
-                <CheckItem done={false}>Upload your first dataset</CheckItem>
+              <li>
+                {canUpload ? (
+                  <Link
+                    href={unfinished ? `${base}/data/${unfinished.id}` : `${base}/data`}
+                    className="group flex items-center justify-between"
+                  >
+                    <CheckItem done={done}>Upload your sales file</CheckItem>
+                    <ArrowRightIcon
+                      width={16}
+                      height={16}
+                      className="text-fg-muted transition group-hover:translate-x-0.5 group-hover:text-fg"
+                    />
+                  </Link>
+                ) : (
+                  <CheckItem done={done}>Upload your sales file</CheckItem>
+                )}
               </li>
               <li className="text-fg-muted">
-                <CheckItem done={false}>Review your profit report</CheckItem>
+                <CheckItem done={false}>See your profit report</CheckItem>
               </li>
             </ol>
           </Panel>
@@ -137,5 +177,59 @@ export function Overview() {
         Figures are calculated only from data you upload. Revenue is never shown as profit.
       </p>
     </div>
+  );
+}
+
+/** The one thing to do when there's no data yet: drop in a file. */
+function FirstUpload({
+  businessName,
+  unfinished,
+  base,
+}: {
+  businessName: string;
+  unfinished: DataUpload | undefined;
+  base: string;
+}) {
+  const { start, creating, error } = useStartUpload();
+  if (unfinished && unfinished.files.length > 0)
+    return (
+      <section className="card mb-6 flex flex-wrap items-center gap-4 p-6">
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">
+          <FileIcon width={24} height={24} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2 className="text-lg font-semibold">Pick up where you left off</h2>
+          <p className="truncate text-sm text-fg-muted">
+            {unfinished.files.map((f) => f.name).join(", ")}
+          </p>
+        </div>
+        <Link href={`${base}/data/${unfinished.id}`} className="btn btn-primary">
+          Continue <ArrowRightIcon width={16} height={16} />
+        </Link>
+      </section>
+    );
+  return (
+    <section className="card mb-6 p-6 sm:p-8">
+      <div className="mb-5 max-w-2xl">
+        <h2 className="text-xl font-semibold tracking-tight">
+          See how much {businessName} really makes
+        </h2>
+        <p className="mt-1 text-fg-muted">
+          Drop in your sales file (Excel or CSV) and we&apos;ll work out your revenue, costs and
+          profit. No setup, and your file isn&apos;t changed.
+        </p>
+      </div>
+      {error ? (
+        <div className="mb-4">
+          <Notice tone="error">{error}</Notice>
+        </div>
+      ) : null}
+      <DropZone
+        onFiles={(files) => void start(files)}
+        busy={creating}
+        title={creating ? "Starting…" : "Drop your sales file here"}
+        hint="The export from your till, POS or accounting tool works. Several sheets in one workbook are fine."
+      />
+    </section>
   );
 }

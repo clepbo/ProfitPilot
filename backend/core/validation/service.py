@@ -21,7 +21,7 @@ from core.models import (
     ValidationRun,
 )
 from core.uploads.service import STALE_JOB_MINUTES, UploadError, run_in_thread
-from core.validation import mapping
+from core.validation import ai_match, mapping
 from core.workspaces.audit import record
 from modules import base
 from modules.base import IndustryModule
@@ -78,6 +78,18 @@ def mapping_view(upload: DataUpload) -> dict[str, Any]:
     sheets = mapping.sheets_of(current_files(upload))
     entries = mapping.suggest(module, sheets, upload.mapping, _saved(module.key))
     found = mapping.problems(module, sheets, entries)
+    samples = [_samples(s) for s in sheets]
+    if (
+        upload.stage in MAPPABLE_STAGES
+        and ai_match.enabled()
+        and (found or any(e["table"] and e["level"] != "high" for e in entries))
+    ):
+        # Our rules left something unsure or missing: ask Claude, then check again.
+        files = "|".join(f"{s.file_id}:{s.name}:{','.join(s.column_names)}" for s in sheets)
+        hint = ai_match.suggest(module, sheets, samples, f"{upload.id}|{files}")
+        if hint:
+            entries = ai_match.merge(module, entries, hint)
+            found = mapping.problems(module, sheets, entries)
     return {
         "can_edit": upload.stage in MAPPABLE_STAGES,
         "tables": [
@@ -109,12 +121,12 @@ def mapping_view(upload: DataUpload) -> dict[str, Any]:
                     {
                         "name": c["name"],
                         "type": c.get("type", ""),
-                        "samples": _samples(s)[c["name"]],
+                        "samples": samples[i][c["name"]],
                     }
                     for c in s.columns
                 ],
             }
-            for s in sheets
+            for i, s in enumerate(sheets)
         ],
         "entries": entries,
         "problems": found,
@@ -253,11 +265,21 @@ def can_retry(upload: DataUpload, run: ValidationRun | None, job: Job | None) ->
     return False
 
 
+def auto_confirmable(summary: dict[str, Any]) -> bool:
+    """Small problems don't stop the person: rows with errors are at most
+    AUTO_EXCLUDE_MAX_SHARE of all rows and some rows remain."""
+    totals = summary.get("totals", {})
+    received = int(totals.get("received", 0))
+    errors = int(totals.get("errors", 0))
+    return received > errors and errors <= received * settings.AUTO_EXCLUDE_MAX_SHARE
+
+
 def confirm(
     upload: DataUpload,
-    actor_id: uuid.UUID,
+    actor_id: uuid.UUID | None,
     exclude_error_rows: bool,
     merge_categories: list[str] | None = None,
+    auto: bool = False,
 ) -> ValidationRun:
     """The person accepts the warnings (issue #34). Rows with errors block
     processing unless they choose to leave them out, which is recorded.
@@ -295,7 +317,7 @@ def confirm(
     run.confirmed_at = now
     run.confirmed_by_id = actor_id
     run.exclude_error_rows = bool(errors and exclude_error_rows)
-    run.decisions = {"merge_categories": merges}
+    run.decisions = {"merge_categories": merges, "auto": auto}
     run.save(update_fields=["confirmed_at", "confirmed_by_id", "exclude_error_rows", "decisions"])
     upload.stage = UploadStage.CONFIRMED
     upload.updated_at = now
@@ -311,6 +333,7 @@ def confirm(
             "errors": errors,
             "excluded_error_rows": run.exclude_error_rows,
             "merged_categories": len(merges),
+            "automatic": auto,
         },
     )
     return run

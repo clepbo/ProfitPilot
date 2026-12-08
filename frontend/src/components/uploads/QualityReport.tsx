@@ -207,7 +207,7 @@ function DataCheck({
         <div className="min-w-0 flex-1">
           <h2 className="text-lg font-semibold">
             {confirmed
-              ? "Confirmed and ready for your reports"
+              ? "Your data is ready"
               : ready
                 ? "Your data is ready"
                 : `Almost ready: ${cards.length + more} ${cards.length + more === 1 ? "thing" : "things"} to look at`}
@@ -223,7 +223,16 @@ function DataCheck({
         ) : null}
       </div>
 
-      {cards.length ? (
+      {confirmed ? (
+        <Outcome
+          state={state}
+          errors={errors}
+          received={received}
+          csv={api.issuesCsvUrl(businessId, uploadId, { severity: "error" })}
+        />
+      ) : null}
+
+      {cards.length && !confirmed ? (
         <ul className="flex flex-col gap-3 border-t border-line px-5 py-5 sm:px-6">
           {cards.map((card) => (
             <li key={card.key} className="rounded-xl border border-line px-4 py-3 text-sm">
@@ -269,7 +278,7 @@ function DataCheck({
         </ul>
       ) : null}
 
-      {done.length ? (
+      {done.length && !confirmed ? (
         <div className="border-t border-line px-5 py-4 text-sm sm:px-6">
           <p className="text-fg-muted">
             <span className="font-medium text-fg">Handled for you:</span> {done.join("; ")}.
@@ -280,11 +289,11 @@ function DataCheck({
       <div className="border-t border-line bg-surface-muted/50 px-5 py-4 sm:px-6">
         {confirmed ? (
           <p className="text-sm text-fg-muted">
-            Confirmed{state.confirmed_by_name ? ` by ${state.confirmed_by_name}` : ""} on{" "}
-            {new Date(state.confirmed_at ?? "").toLocaleString()}.
-            {state.exclude_error_rows
-              ? ` ${errors.toLocaleString()} rows that couldn't be used are left out.`
-              : ""}
+            {state.decisions?.auto
+              ? "Done for you"
+              : `Confirmed${state.confirmed_by_name ? ` by ${state.confirmed_by_name}` : ""}`}{" "}
+            on {new Date(state.confirmed_at ?? "").toLocaleString()}. Your reports will use this
+            data.
           </p>
         ) : state.stage === "validated" ? (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -306,6 +315,42 @@ function DataCheck({
         ) : null}
       </div>
     </section>
+  );
+}
+
+/** What happened, in one or two lines, once the data is confirmed. */
+function Outcome({
+  state,
+  errors,
+  received,
+  csv,
+}: {
+  state: Validation;
+  errors: number;
+  received: number;
+  csv: string;
+}) {
+  const merged = state.decisions?.merge_categories ?? [];
+  if (!state.exclude_error_rows && merged.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-2 border-t border-line px-5 py-4 text-sm sm:px-6">
+      {state.exclude_error_rows ? (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span>
+            We left out {errors.toLocaleString()} {errors === 1 ? "row" : "rows"} that couldn&apos;t
+            be used ({percent(errors, received)} of your data).
+          </span>
+          <a className="link" href={csv} download>
+            See which rows
+          </a>
+        </p>
+      ) : null}
+      {merged.map((m) => (
+        <p key={m.id} className="text-fg-muted">
+          Treated {m.from.map((f) => `“${f}”`).join(" and ")} as “{m.into}”.
+        </p>
+      ))}
+    </div>
   );
 }
 

@@ -22,7 +22,7 @@ from core import storage
 from core.models import DataUpload, Job, SourceFile, UploadStage, ValidationIssue, ValidationRun
 from core.validation import engine
 from core.validation.reader import read_sheet
-from core.validation.service import ValidationAction, module_of
+from core.validation.service import ValidationAction, auto_confirmable, confirm, module_of
 from core.workspaces import tenancy
 from core.workspaces.audit import record
 
@@ -158,6 +158,16 @@ def validate_upload(business_id: str, run_id: str, job_id: str) -> str:
             target=f"upload:{upload.id}",
             data=result.summary["totals"],
         )
+        if upload_row.stage == UploadStage.VALIDATED and auto_confirmable(result.summary):
+            # Nothing big is wrong: carry on without asking (decided 2026-12-08).
+            # The rows left out and the merged spellings are recorded and shown.
+            confirm(
+                upload_row,
+                actor_id=upload_row.mapped_by_id,
+                exclude_error_rows=True,
+                merge_categories=[g["id"] for g in result.summary.get("category_groups", [])],
+                auto=True,
+            )
     return "validated"
 
 
