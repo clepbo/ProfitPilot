@@ -39,13 +39,34 @@ export function StorageMeter({ storage }: { storage: StorageUse }) {
   );
 }
 
+/** Choosing files starts an upload: create it, hand the files over and open
+ * it, where they are sent with progress shown. */
+export function useStartUpload() {
+  const { business } = useWorkspace();
+  const router = useRouter();
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState("");
+  async function start(files: File[]) {
+    setCreating(true);
+    setError("");
+    const result = await uploads.create(business.id);
+    if (result.ok) {
+      handOff(result.data.id, files);
+      router.push(`/b/${business.id}/data/${result.data.id}`);
+    } else {
+      setError(result.error);
+      setCreating(false);
+    }
+  }
+  return { start, creating, error };
+}
+
 export function UploadsPage() {
   const { business, can } = useWorkspace();
-  const router = useRouter();
   const [list, setList] = useState<DataUpload[] | null>(null);
   const [storage, setStorage] = useState<StorageUse | null>(null);
   const [error, setError] = useState("");
-  const [creating, setCreating] = useState(false);
+  const { start: startUpload, creating, error: startError } = useStartUpload();
   const allowed = can("manage_datasets");
 
   useEffect(() => {
@@ -62,21 +83,6 @@ export function UploadsPage() {
       cancelled = true;
     };
   }, [business.id, allowed]);
-
-  // Choosing files starts the upload: create it, hand the files over and
-  // open it, where they are sent with progress shown.
-  async function startUpload(files: File[]) {
-    setCreating(true);
-    setError("");
-    const result = await uploads.create(business.id);
-    if (result.ok) {
-      handOff(result.data.id, files);
-      router.push(`/b/${business.id}/data/${result.data.id}`);
-    } else {
-      setError(result.error);
-      setCreating(false);
-    }
-  }
 
   if (!allowed)
     return (
@@ -101,9 +107,9 @@ export function UploadsPage() {
           title={creating ? "Starting your upload…" : "Drag your files here, or choose files"}
         />
       </section>
-      {error ? (
+      {error || startError ? (
         <div className="mb-6">
-          <Notice tone="error">{error}</Notice>
+          <Notice tone="error">{error || startError}</Notice>
         </div>
       ) : null}
 

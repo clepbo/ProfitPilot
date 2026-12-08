@@ -1,5 +1,5 @@
 import type { MappingEntry, SchemaTable } from "@/lib/api";
-import { guessField, mappingProblems, withTable } from "./mapping";
+import { answerField, guessField, mappingProblems, questions, withTable } from "./mapping";
 
 const tables: SchemaTable[] = [
   {
@@ -77,5 +77,26 @@ describe("guessField and withTable", () => {
       Sales_Amount: null,
       X: null,
     });
+  });
+});
+
+describe("questions", () => {
+  it("asks for a missing table first, offering unused sheets", () => {
+    const list = questions(tables, [entry(null, { A: null })]);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ kind: "table", sheets: [0] });
+  });
+  it("asks which column holds a missing field, then is satisfied by the answer", () => {
+    const start = [entry("orders", { Receipt: null, Amount: "order_total" })];
+    const [q] = questions(tables, start);
+    expect(q).toMatchObject({ kind: "field", entry: 0, columns: ["Receipt", "Amount"] });
+    const answered = [answerField(start[0]!, "order_id", "Receipt")];
+    expect(questions(tables, answered)).toEqual([]);
+  });
+  it("offers only the doubled columns when a field is picked twice", () => {
+    const [q] = questions(tables, [
+      entry("orders", { A: "order_id", B: "order_id", C: "order_total" }),
+    ]);
+    expect(q).toMatchObject({ kind: "field", columns: ["A", "B"] });
   });
 });
