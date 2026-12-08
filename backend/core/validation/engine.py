@@ -24,6 +24,7 @@ Checks, all driven by the module's TableSpec/FieldSpec:
 from __future__ import annotations
 
 import datetime as dt
+import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -37,6 +38,12 @@ from modules.base import FieldSpec, IndustryModule, Severity, TableSpec
 # badly broken file from writing hundreds of thousands of rows.
 MAX_STORED_PER_GROUP = 200
 SAMPLE_ROWS = 5
+# Rows needing correction kept, with their values, for the "rows to fix"
+# workbook. Past this many the workbook says it holds the first ones only.
+MAX_FIX_ROWS = 5000
+# A slice (an outlet, a month) smaller than this share of the total value is
+# too small to judge on its own.
+MIN_SLICE_SHARE = 0.01
 
 
 @dataclass
@@ -51,6 +58,9 @@ class SheetInput:
     unmapped: list[str]
     # (row number, values in the order of `columns`)
     rows: Iterable[tuple[int, list[Any]]]
+    # A corrected "rows to fix" sheet: each row ends with a reference
+    # ("file id|sheet|row") to the row it replaces.
+    fixes: bool = False
 
 
 @dataclass
@@ -75,6 +85,8 @@ class _Record:
     raw: dict[str, Any]
     parsed: dict[str, Any] = field(default_factory=dict)
     severity: str = "valid"
+    # (field, column, message, suggestion) of each error, for the fix workbook.
+    problems: list[tuple[str, str, str, str]] | None = None
 
 
 @dataclass
@@ -89,6 +101,8 @@ class _Table:
 class Result:
     summary: dict[str, Any]
     issues: list[Issue]
+    # Rows needing correction with their values (see fix_rows()).
+    fix: dict[str, Any] = field(default_factory=dict)
 
 
 class _Collector:
@@ -119,6 +133,9 @@ class _Collector:
         if record is not None:
             if issue.severity == "error":
                 record.severity = "error"
+                if record.problems is None:
+                    record.problems = []
+                record.problems.append((issue.field, issue.column, issue.message, issue.suggestion))
             elif record.severity == "valid":
                 record.severity = "warning"
 
@@ -142,6 +159,8 @@ class _Validator:
         # Spelling variants of one category, which the person can choose to
         # treat as one at the confirm step.
         self.category_groups: list[dict[str, Any]] = []
+        # Rows replaced by corrected rows from a "rows to fix" sheet.
+        self.corrected = 0
 
     # --- helpers ----------------------------------------------------------------
 
@@ -190,12 +209,19 @@ class _Validator:
 
     def read(self) -> None:
         for table in self.tables.values():
+            replaced: set[tuple[str, str, int]] = set()
             for index, sheet in enumerate(table.sheets):
                 fields = list(sheet.columns.values())
                 for row, cells in sheet.rows:
+                    if sheet.fixes:
+                        ref = _ref(cells[len(fields)] if len(cells) > len(fields) else None)
+                        if ref is not None:
+                            replaced.add(ref)
                     table.records.append(
-                        _Record(index, row, dict(zip(fields, cells, strict=False)))
+                        _Record(index, row, dict(zip(fields, cells[: len(fields)], strict=False)))
                     )
+                if sheet.fixes:
+                    continue  # its extra columns are ours: where, what to fix, the ref
                 for column in sheet.unmapped:
                     self._issue(
                         table,
@@ -210,6 +236,16 @@ class _Validator:
                         sheet=sheet,
                         column=column,
                     )
+            if replaced:
+                kept = [
+                    r
+                    for r in table.records
+                    if table.sheets[r.sheet].fixes
+                    or (table.sheets[r.sheet].file_id, table.sheets[r.sheet].sheet, r.row)
+                    not in replaced
+                ]
+                self.corrected += len(table.records) - len(kept)
+                table.records = kept
 
     def check_cells(self) -> None:
         for table in self.tables.values():
@@ -559,6 +595,7 @@ class _Validator:
             if table is None:
                 continue
             counts = Counter(r.severity for r in table.records)
+            per_sheet = Counter((r.sheet, r.severity) for r in table.records)
             for name, value in (
                 ("received", len(table.records)),
                 ("valid", counts["valid"]),
@@ -570,8 +607,14 @@ class _Validator:
                 "table": spec.key,
                 "label": spec.label,
                 "sheets": [
-                    {"file_id": s.file_id, "file_name": s.file_name, "sheet": s.sheet}
-                    for s in table.sheets
+                    {
+                        "file_id": s.file_id,
+                        "file_name": s.file_name,
+                        "sheet": s.sheet,
+                        "errors": per_sheet[(i, "error")],
+                        "warnings": per_sheet[(i, "warning")],
+                    }
+                    for i, s in enumerate(table.sheets)
                 ],
                 "received": len(table.records),
                 "valid": counts["valid"],
@@ -611,7 +654,142 @@ class _Validator:
             "notes": self.notes,
             "unchecked": sorted(set(self.unchecked)),
             "category_groups": self.category_groups,
+            "impact": self.impact(),
+            "corrected": self.corrected,
         }
+
+    def impact(self) -> dict[str, Any] | None:
+        """What the rows needing correction are worth, measured by the
+        module's money field: overall and in the worst slice (an outlet, a
+        month). A small row count can still be a big share of sales."""
+        for spec in self.module.dataset_tables():
+            table = self.tables.get(spec.key)
+            if not spec.measure or table is None or spec.measure not in table.mapped:
+                continue
+            measure = spec.get_field(spec.measure)
+            total = left_out = 0.0
+            unknown = 0
+            slices: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0.0, 0.0])
+            keys = [k for k in spec.slices if k in table.mapped]
+            for record in table.records:
+                value = record.parsed.get(spec.measure)
+                bad = record.severity == "error"
+                if not isinstance(value, int | float) or not math.isfinite(value):
+                    unknown += bad
+                    continue
+                total += value
+                left_out += value if bad else 0.0
+                for key in keys:
+                    part = _slice_value(record.parsed.get(key))
+                    if part is None:
+                        continue
+                    bucket = slices[(key, part)]
+                    bucket[0] += value
+                    bucket[1] += value if bad else 0.0
+            worst: dict[str, Any] | None = None
+            for (key, part), (whole, lost) in slices.items():
+                if not lost or not total or whole < total * MIN_SLICE_SHARE:
+                    continue
+                share = lost / whole
+                if worst is None or share > worst["share"]:
+                    slice_spec = spec.get_field(key)
+                    worst = {
+                        "field": key,
+                        "field_label": slice_spec.label if slice_spec else key,
+                        "value": part,
+                        "total": whole,
+                        "left_out": lost,
+                        "share": share,
+                    }
+            return {
+                "table": spec.key,
+                "table_label": spec.label,
+                "field": spec.measure,
+                "field_label": measure.label if measure else spec.measure,
+                "total": total,
+                "left_out": left_out,
+                "share": left_out / total if total else 0.0,
+                # Rows left out whose amount we couldn't read, so aren't counted.
+                "unknown_rows": unknown,
+                "worst_slice": worst,
+            }
+        return None
+
+    def fix_rows(self) -> dict[str, Any]:
+        """Every row needing correction, with its mapped values and what's
+        wrong, for the "rows to fix" workbook (first MAX_FIX_ROWS)."""
+        tables = []
+        kept = 0
+        total = 0
+        for spec in self.module.dataset_tables():
+            table = self.tables.get(spec.key)
+            if table is None:
+                continue
+            bad = [r for r in table.records if r.severity == "error"]
+            total += len(bad)
+            if not bad:
+                continue
+            fields = [f for f in spec.fields if f.key in table.mapped]
+            rows = []
+            for record in bad[: max(0, MAX_FIX_ROWS - kept)]:
+                sheet = table.sheets[record.sheet]
+                rows.append(
+                    {
+                        "file_id": sheet.file_id,
+                        "file_name": sheet.file_name,
+                        "sheet": sheet.sheet,
+                        "row": record.row,
+                        "values": {f.key: _jsonable(record.raw.get(f.key)) for f in fields},
+                        "problems": [
+                            {"field": f, "column": c, "message": m, "suggestion": sg}
+                            for f, c, m, sg in record.problems or []
+                        ],
+                    }
+                )
+            kept += len(rows)
+            tables.append(
+                {
+                    "table": spec.key,
+                    "label": spec.label,
+                    "fields": [{"key": f.key, "label": f.label} for f in fields],
+                    "rows": rows,
+                }
+            )
+        return {"tables": tables, "total": total, "kept": kept}
+
+
+def _ref(value: Any) -> tuple[str, str, int] | None:
+    """ "file id|sheet|row" from a corrected sheet, or None if it isn't one."""
+    if not isinstance(value, str) or value.count("|") < 2:
+        return None
+    text = value.lstrip("'")  # a formula-neutralised cell
+    file_id, rest = text.split("|", 1)
+    sheet, _, row = rest.rpartition("|")
+    try:
+        return file_id, sheet, int(row)
+    except ValueError:
+        return None
+
+
+def _slice_value(value: Any) -> str | None:
+    """Which slice a value falls in: dates by month, other values as text."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, dt.datetime | dt.date):
+        return value.strftime("%Y-%m")
+    return str(value)
+
+
+def _jsonable(value: Any) -> Any:
+    """A cell value that survives JSON; dates are tagged so they can be
+    written back as dates."""
+    if isinstance(value, dt.datetime | dt.date | dt.time):
+        return {"date": value.isoformat()}
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    return str(value)
 
 
 def validate(module: IndustryModule, sheets: list[SheetInput]) -> Result:
@@ -621,4 +799,6 @@ def validate(module: IndustryModule, sheets: list[SheetInput]) -> Result:
     validator.check_duplicates()
     validator.check_categories()
     validator.check_references()
-    return Result(summary=validator.summary(), issues=validator.out.issues)
+    return Result(
+        summary=validator.summary(), issues=validator.out.issues, fix=validator.fix_rows()
+    )

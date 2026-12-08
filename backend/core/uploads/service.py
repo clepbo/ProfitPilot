@@ -327,7 +327,7 @@ def refresh_stage(upload: DataUpload) -> None:
     files change, so a mapped or validated upload goes back to inspection."""
     if not upload.editable:
         return
-    if upload.stage in {UploadStage.MAPPED, UploadStage.VALIDATED}:
+    if upload.stage in {UploadStage.MAPPED, UploadStage.VALIDATED, UploadStage.CONFIRMED}:
         # A file changed after mapping (a correction): validate again once
         # the files are inspected. The mapping is kept as the suggestion.
         from core.validation.service import drop_results

@@ -21,6 +21,7 @@ from django.utils import timezone
 from core import storage
 from core.models import DataUpload, Job, SourceFile, UploadStage, ValidationIssue, ValidationRun
 from core.validation import engine
+from core.validation.mapping import REF_HEADER
 from core.validation.reader import read_sheet
 from core.validation.service import ValidationAction, auto_confirmable, confirm, module_of
 from core.workspaces import tenancy
@@ -105,6 +106,8 @@ def validate_upload(business_id: str, run_id: str, job_id: str) -> str:
                     _fail(bid, jid, FILES_CHANGED)
                     return "changed"
                 columns = {c: f for c, f in entry["columns"].items() if f}
+                fixes = REF_HEADER in [c.get("name") for c in sheet.get("columns", [])]
+                read = [*columns, REF_HEADER] if fixes else list(columns)
                 inputs.append(
                     engine.SheetInput(
                         file_id=entry["file_id"],
@@ -113,10 +116,9 @@ def validate_upload(business_id: str, run_id: str, job_id: str) -> str:
                         table=tables[entry["table"]],
                         columns=columns,
                         unmapped=[c for c, f in entry["columns"].items() if not f],
+                        fixes=fixes,
                         rows=_reporting(
-                            read_sheet(
-                                paths[entry["file_id"]], file.kind, sheet, inspection, list(columns)
-                            ),
+                            read_sheet(paths[entry["file_id"]], file.kind, sheet, inspection, read),
                             progress,
                             10 + int(70 * index / total),
                             f"Reading {entry['sheet']}",
@@ -142,8 +144,9 @@ def validate_upload(business_id: str, run_id: str, job_id: str) -> str:
             [_issue_row(bid, run, issue) for issue in result.issues], batch_size=1000
         )
         run.summary = result.summary
+        run.fix_rows = result.fix if result.fix.get("total") else None
         run.finished_at = timezone.now()
-        run.save(update_fields=["summary", "finished_at"])
+        run.save(update_fields=["summary", "fix_rows", "finished_at"])
         Job.objects.filter(id=jid).update(
             status=Job.Status.SUCCEEDED, progress=100, step="Done", finished_at=timezone.now()
         )

@@ -390,7 +390,7 @@ def test_files_are_locked_once_processing_starts(
         client, s3, django_capture_on_commit_callbacks, bid, uid, "a.csv", b"a\n1\n"
     )
     with tenancy.scope(business_id=bid):
-        DataUpload.objects.filter(id=uid).update(stage=UploadStage.CONFIRMED)
+        DataUpload.objects.filter(id=uid).update(stage=UploadStage.PROCESSED)
     assert call(client, "DELETE", f"/b/{bid}/uploads/{uid}/files/{fid}").status_code == 409
     assert start(client, bid, uid, "b.csv", 5).status_code == 409
     assert call(client, "DELETE", f"/b/{bid}/uploads/{uid}").status_code == 409

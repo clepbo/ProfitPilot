@@ -221,6 +221,8 @@ TABLES: tuple[TableSpec, ...] = (
         ),
         required=True,
         unique=("order_id",),
+        measure="order_total",
+        slices=("outlet_id", "order_datetime"),
     ),
     TableSpec(
         "order_items",

@@ -17,6 +17,10 @@ from typing import Any
 from core.uploads.detect import name_matches, normalize
 from modules.base import IndustryModule, TableSpec
 
+# The column of a "rows to fix" workbook (fixfile.py) that points each
+# corrected row at the row it replaces.
+REF_HEADER = "ProfitPilot ref"
+
 
 class MappingInvalid(ValueError):
     """The request names a sheet, table, column or field that doesn't exist."""
@@ -36,6 +40,30 @@ class Sheet:
     @property
     def column_names(self) -> list[str]:
         return [c["name"] for c in self.columns]
+
+    @property
+    def is_fixes(self) -> bool:
+        """A sheet of a "rows to fix" workbook sent back with corrections."""
+        return REF_HEADER in self.column_names
+
+
+def _fixes_entry(
+    tables: dict[str, TableSpec], sheet: Sheet
+) -> tuple[str | None, dict[str, str | None]]:
+    """The table and columns of a corrected "rows to fix" sheet: its tab is
+    named after the table and its headers are the field labels."""
+    labels = {normalize(c) for c in sheet.column_names}
+
+    def score(spec: TableSpec) -> tuple[bool, int]:
+        tab = normalize(sheet.name)
+        named = tab == normalize(spec.label) or tab.startswith(normalize(spec.label) + "_")
+        return named, sum(normalize(f.label) in labels for f in spec.fields)
+
+    best = max(tables.values(), key=score, default=None)
+    if best is None or score(best) == (False, 0):
+        return None, {c: None for c in sheet.column_names}
+    by_label = {normalize(f.label): f.key for f in best.fields}
+    return best.key, {c: by_label.get(normalize(c)) for c in sheet.column_names}
 
 
 def sheets_of(files: list[Any]) -> list[Sheet]:
@@ -89,7 +117,10 @@ def suggest(
         source = "none"
         mine = previous.get((sheet.file_id, sheet.name))
         remembered = saved.get(signature(module.key, names))
-        if mine is not None and (mine.get("table") is None or mine.get("table") in tables):
+        if sheet.is_fixes and mine is None:
+            table, columns = _fixes_entry(tables, sheet)
+            source = "fixes"
+        elif mine is not None and (mine.get("table") is None or mine.get("table") in tables):
             table, source = mine.get("table"), "current"
             columns = {c: f for c, f in (mine.get("columns") or {}).items() if c in names}
         elif remembered is not None and (not remembered["table"] or remembered["table"] in tables):
@@ -122,7 +153,7 @@ def _level(source: str, sheet: Sheet, spec: TableSpec | None) -> str:
     """How sure a suggestion is. Saved and current mappings were confirmed by
     a person; a detected one is sure when the guess was strong or the sheet
     is named like the table."""
-    if source in {"saved", "current"}:
+    if source in {"saved", "current"} or (source == "fixes" and spec is not None):
         return "high"
     if source != "detected" or spec is None:
         return "none"
