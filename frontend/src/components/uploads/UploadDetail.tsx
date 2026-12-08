@@ -12,9 +12,11 @@ import {
   type UploadDetail as Upload,
 } from "@/lib/api";
 import { Notice, Spinner } from "../auth/ui";
-import { UploadIcon } from "../ui/icons";
+import { CheckIcon, FileIcon, PlusIcon } from "../ui/icons";
 import { PageHeader, Panel } from "../ui/PageHeader";
 import { useWorkspace } from "../workspace/WorkspaceShell";
+import { DropZone } from "./DropZone";
+import { takeHandOff } from "./handoff";
 import { ACCEPT, FILE_STATUS, isBusy, precheck, TONE_CLASSES } from "./labels";
 import { SheetPreview } from "./SheetPreview";
 import { MatchPanel } from "./MatchPanel";
@@ -36,11 +38,11 @@ export function UploadDetail() {
   const [error, setError] = useState("");
   const [notFound, setNotFound] = useState(false);
   const [sending, setSending] = useState<Sending[]>([]);
-  const [dragging, setDragging] = useState(false);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const replaceInput = useRef<HTMLInputElement>(null);
   const replaceTarget = useRef<string | null>(null);
+  const handedOver = useRef(false);
 
   const load = useCallback(async () => {
     const result = await uploads.get(business.id, uploadId);
@@ -103,6 +105,19 @@ export function UploadDetail() {
     await load();
   }
 
+  // Files chosen on the Data uploads screen start sending as soon as the
+  // upload is open, so choosing files is the only step.
+  useEffect(() => {
+    if (!upload || handedOver.current) return;
+    handedOver.current = true;
+    const files = takeHandOff(uploadId);
+    // Sending updates progress state as the files go up; it runs once.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (files.length) void sendAll(files);
+    // sendAll only needs the first loaded upload (for the size limit).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upload, uploadId]);
+
   async function act(action: () => Promise<{ ok: boolean; error?: string }>) {
     setError("");
     const result = await action();
@@ -135,16 +150,20 @@ export function UploadDetail() {
   const editable = upload.editable;
   const full = files.length >= upload.storage.max_files_per_upload;
 
+  const checked = CHECKED_STAGES.has(upload.stage);
+  const reading = sending.some((x) => !x.error) || files.some((f) => isBusy(f.status));
+  const canAdd = editable && !full && !checked;
+
   return (
-    <div className="max-w-6xl">
+    <div className="max-w-5xl">
       <PageHeader
-        title="Upload"
-        description={`Started ${new Date(upload.created_at).toLocaleString()}${upload.created_by_name ? ` by ${upload.created_by_name}` : ""}. Add every file for the period, check what we found, then match columns and review the data quality.`}
+        title="Your upload"
+        description={`Started ${new Date(upload.created_at).toLocaleString()}${upload.created_by_name ? ` by ${upload.created_by_name}` : ""}`}
         actions={
           editable ? (
             <button
               type="button"
-              className="btn btn-secondary"
+              className="btn btn-ghost"
               onClick={() => {
                 if (!window.confirm("Discard this upload and delete its files?")) return;
                 void uploads.discard(business.id, upload.id).then((r) => {
@@ -164,106 +183,49 @@ export function UploadDetail() {
 
         {error ? <Notice tone="error">{error}</Notice> : null}
 
-        {upload.stage === "inspected" ? (
-          <MatchPanel businessId={business.id} uploadId={upload.id} onConfirmed={load} />
-        ) : null}
-
-        {CHECKED_STAGES.has(upload.stage) ? (
+        {checked ? (
           <QualityReport businessId={business.id} uploadId={upload.id} onStageChange={load} />
         ) : null}
 
-        <Panel
-          title="Files"
-          description={`${files.length} of ${upload.storage.max_files_per_upload} · up to ${formatBytes(upload.storage.max_file_bytes)} each · .xlsx or .csv`}
-        >
-          <div className="flex flex-col gap-5">
-            {editable && !full && !CHECKED_STAGES.has(upload.stage) ? (
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragging(false);
-                  if (e.dataTransfer.files.length) void sendAll(e.dataTransfer.files);
-                }}
-                className={`flex flex-col items-center gap-3 rounded-xl border-2 border-dashed px-6 py-8 text-center transition ${
-                  dragging
-                    ? "border-brand-500 bg-brand-50/60 dark:bg-brand-900/20"
-                    : "border-line-strong"
-                }`}
-              >
-                <UploadIcon width={28} height={28} className="text-fg-muted" />
-                <p className="text-sm">
-                  Drag files here, or{" "}
-                  <button
-                    type="button"
-                    className="link font-medium"
-                    onClick={() => fileInput.current?.click()}
-                  >
-                    choose files
-                  </button>
-                </p>
-                <p className="text-xs text-fg-muted">
-                  Excel workbooks (.xlsx) and CSV files. Remove passwords and macros first.
-                </p>
-                <input
-                  ref={fileInput}
-                  type="file"
-                  accept={ACCEPT}
-                  multiple
-                  className="sr-only"
-                  aria-label="Choose files to upload"
-                  onChange={(e) => {
-                    if (e.target.files?.length) void sendAll(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-              </div>
-            ) : null}
-            <input
-              ref={replaceInput}
-              type="file"
-              accept={ACCEPT}
-              className="sr-only"
-              aria-hidden="true"
-              tabIndex={-1}
-              onChange={(e) => {
-                const target = replaceTarget.current;
-                if (e.target.files?.[0] && target) void sendAll([e.target.files[0]], target);
-                e.target.value = "";
-              }}
-            />
-
+        <Panel title={checked ? "Files in this upload" : "Your files"}>
+          <div className="flex flex-col gap-4">
             {files.length === 0 && sending.length === 0 ? (
-              <p className="text-sm text-fg-muted">No files yet.</p>
+              editable ? (
+                <DropZone onFiles={(list) => void sendAll(list)} />
+              ) : (
+                <p className="text-sm text-fg-muted">No files.</p>
+              )
             ) : (
-              <ul className="-my-3 divide-y divide-line">
-                {sending.map((s) => (
-                  <li key={s.key} className="flex flex-col gap-2 py-3 text-sm">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="truncate font-medium">{s.name}</span>
-                      {s.error ? (
+              <ul className="-my-4 divide-y divide-line">
+                {sending.map((x) => (
+                  <li key={x.key} className="flex flex-col gap-2 py-4 text-sm">
+                    <div className="flex items-center gap-4">
+                      <FileBadge />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{x.name}</span>
+                        <span className="block text-fg-muted">
+                          {formatBytes(x.size)}
+                          {x.error
+                            ? ""
+                            : x.progress >= 1
+                              ? " · Reading…"
+                              : ` · Uploading ${Math.round(x.progress * 100)}%`}
+                        </span>
+                      </span>
+                      {x.error ? (
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          onClick={() => setSending((list) => list.filter((x) => x.key !== s.key))}
+                          onClick={() => setSending((list) => list.filter((y) => y.key !== x.key))}
                         >
                           Dismiss
                         </button>
-                      ) : (
-                        <span className="text-fg-muted">
-                          {formatBytes(s.size)} ·{" "}
-                          {s.progress >= 1 ? "Checking…" : `${Math.round(s.progress * 100)}%`}
-                        </span>
-                      )}
+                      ) : null}
                     </div>
-                    {s.error ? (
-                      <Notice tone="error">{s.error}</Notice>
+                    {x.error ? (
+                      <Notice tone="error">{x.error}</Notice>
                     ) : (
-                      <ProgressBar value={s.progress} label={`Uploading ${s.name}`} />
+                      <ProgressBar value={x.progress} label={`Uploading ${x.name}`} />
                     )}
                   </li>
                 ))}
@@ -272,6 +234,7 @@ export function UploadDetail() {
                     key={f.id}
                     file={f}
                     editable={editable}
+                    canPreview={upload.stage === "inspected"}
                     selected={f.id === previewId}
                     onPreview={() => setPreviewId((current) => (current === f.id ? null : f.id))}
                     onRemove={() => {
@@ -287,15 +250,86 @@ export function UploadDetail() {
                 ))}
               </ul>
             )}
-            <StorageMeter storage={upload.storage} />
+            {canAdd && (files.length > 0 || sending.length > 0) ? (
+              <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4 text-sm">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <PlusIcon width={16} height={16} /> Add more files
+                </button>
+                <span className="text-fg-muted">
+                  Only if you have another file for the same period.
+                </span>
+              </div>
+            ) : null}
+            <input
+              ref={fileInput}
+              type="file"
+              accept={ACCEPT}
+              multiple
+              className="sr-only"
+              aria-label="Add more files"
+              tabIndex={-1}
+              onChange={(e) => {
+                if (e.target.files?.length) void sendAll(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <input
+              ref={replaceInput}
+              type="file"
+              accept={ACCEPT}
+              className="sr-only"
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(e) => {
+                const target = replaceTarget.current;
+                if (e.target.files?.[0] && target) void sendAll([e.target.files[0]], target);
+                e.target.value = "";
+              }}
+            />
           </div>
         </Panel>
+
+        {!checked && reading ? (
+          <Panel>
+            <p className="flex items-center gap-3 text-sm">
+              <Spinner />
+              <span>
+                <span className="block font-medium">Next: we&apos;re reading your files</span>
+                <span className="block text-fg-muted">
+                  This usually takes a few seconds. Your next step will appear here.
+                </span>
+              </span>
+            </p>
+          </Panel>
+        ) : null}
+
+        {upload.stage === "inspected" && !reading ? (
+          <MatchPanel businessId={business.id} uploadId={upload.id} onConfirmed={load} />
+        ) : null}
 
         {preview && upload.stage === "inspected" ? (
           <PreviewPanel businessId={business.id} uploadId={upload.id} file={preview} />
         ) : null}
+
+        {checked ? (
+          <div className="max-w-sm">
+            <StorageMeter storage={upload.storage} />
+          </div>
+        ) : null}
       </div>
     </div>
+  );
+}
+
+function FileBadge() {
+  return (
+    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">
+      <FileIcon />
+    </span>
   );
 }
 
@@ -321,6 +355,7 @@ function ProgressBar({ value, label }: { value: number; label: string }) {
 function FileRow({
   file,
   editable,
+  canPreview,
   selected,
   onPreview,
   onRemove,
@@ -329,6 +364,7 @@ function FileRow({
 }: {
   file: SourceFile;
   editable: boolean;
+  canPreview: boolean;
   selected: boolean;
   onPreview: () => void;
   onRemove: () => void;
@@ -337,33 +373,36 @@ function FileRow({
 }) {
   const status = FILE_STATUS[file.status];
   const job = file.job;
-  const rows = file.sheets.reduce((sum, s) => sum + s.row_count, 0);
-  const detected = file.sheets.filter((s) => s.detected_table);
+  const rows = file.sheets.reduce((sum, x) => sum + x.row_count, 0);
   return (
-    <li className="flex flex-col gap-2 py-3 text-sm">
+    <li className="flex flex-col gap-2 py-4 text-sm">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <FileBadge />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">{file.name}</span>
           <span className="block text-fg-muted">
             {file.kind === "xlsx" ? "Excel workbook" : "CSV file"} · {formatBytes(file.size_bytes)}
             {file.status === "inspected"
-              ? ` · ${file.sheets.length} ${file.sheets.length === 1 ? "sheet" : "sheets"} · ${rows.toLocaleString()} rows`
+              ? ` · ${file.sheets.length} ${file.sheets.length === 1 ? "sheet" : "sheets"}, ${rows.toLocaleString()} rows`
               : ""}
           </span>
         </span>
         <span className={`badge ${TONE_CLASSES[status.tone]}`}>
           {isBusy(file.status) ? <Spinner className="h-3 w-3" /> : null}
+          {file.status === "inspected" ? (
+            <CheckIcon width={12} height={12} strokeWidth={3} />
+          ) : null}
           {status.label}
         </span>
-        <span className="flex gap-2">
-          {file.status === "inspected" ? (
+        <span className="flex gap-1">
+          {file.status === "inspected" && canPreview ? (
             <button
               type="button"
-              className={`btn btn-sm ${selected ? "btn-primary" : "btn-secondary"}`}
+              className="btn btn-ghost btn-sm"
               aria-pressed={selected}
               onClick={onPreview}
             >
-              Preview
+              {selected ? "Hide preview" : "Preview"}
             </button>
           ) : null}
           {file.can_retry && editable ? (
@@ -373,7 +412,7 @@ function FileRow({
           ) : null}
           {editable ? (
             <>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={onReplace}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onReplace}>
                 Replace
               </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={onRemove}>
@@ -384,27 +423,9 @@ function FileRow({
         </span>
       </div>
       {isBusy(file.status) && job ? (
-        <div className="flex flex-col gap-1">
-          <ProgressBar value={job.progress / 100} label={`Inspecting ${file.name}`} />
-          <span className="text-xs text-fg-muted">
-            {job.status === "queued" ? "Waiting to start…" : job.step || "Working…"}
-          </span>
-        </div>
+        <ProgressBar value={job.progress / 100} label={`Reading ${file.name}`} />
       ) : null}
       {file.error ? <Notice tone="error">{file.error}</Notice> : null}
-      {detected.length > 0 ? (
-        <p className="flex flex-wrap gap-1.5 text-xs text-fg-muted">
-          Found:
-          {detected.map((s) => (
-            <span key={s.name} className="badge bg-surface-muted text-fg">
-              {s.detected_label}
-              {s.detected_label?.toLowerCase().replace(/\s/g, "_") !== s.name.toLowerCase() ? (
-                <span className="text-fg-muted"> · {s.name}</span>
-              ) : null}
-            </span>
-          ))}
-        </p>
-      ) : null}
     </li>
   );
 }

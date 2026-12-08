@@ -35,11 +35,20 @@ describe("formatBytes", () => {
 });
 
 describe("StageTracker", () => {
-  it("marks reached stages done and the next one current", () => {
+  it("shows three plain steps with the current one marked", () => {
+    render(<StageTracker stage="uploaded" />);
+    expect(screen.getByText("Add your files").closest("li")).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+  });
+  it("moves to checking once the files are added", () => {
     render(<StageTracker stage="inspected" />);
-    const current = screen.getByText("Mapped").closest("li");
-    expect(current).toHaveAttribute("aria-current", "step");
-    expect(screen.getByText("Uploaded").closest("li")).not.toHaveAttribute("aria-current");
+    expect(screen.getByText("Check your data").closest("li")).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+    expect(screen.getByText("Add your files").closest("li")).not.toHaveAttribute("aria-current");
   });
 });
 
