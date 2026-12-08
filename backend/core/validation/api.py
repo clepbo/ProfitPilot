@@ -8,6 +8,7 @@ the raw files.
     POST /b/{id}/uploads/{uid}/validation          run validation again (after a failure)
     GET  /b/{id}/uploads/{uid}/validation/issues   row-level issues, filtered and paged
     GET  /b/{id}/uploads/{uid}/validation/issues.csv  the same as a spreadsheet to fix from
+    GET  /b/{id}/uploads/{uid}/validation/rows-to-fix.xlsx  the rows themselves, problems marked
     POST /b/{id}/uploads/{uid}/confirm             accept warnings, ready for processing
 
 No `from __future__ import annotations` here (see core/workspaces/api.py).
@@ -27,11 +28,11 @@ from pydantic import Field
 
 from core.accounts import ratelimit
 from core.accounts.security import verified_user
-from core.models import DataUpload, User, ValidationIssue
+from core.models import DataUpload, User, ValidationIssue, ValidationRun
 from core.uploads.api import UPLOAD_NOT_FOUND, _job_out, _names
 from core.uploads.safety import neutralize_formula
 from core.uploads.service import UploadError
-from core.validation import service
+from core.validation import fixfile, service
 from core.validation.schemas import (
     ConfirmIn,
     IssueOut,
@@ -247,6 +248,27 @@ def download_issues(
                 )
             ]
         )
+    return response
+
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.get("/b/{business_id}/uploads/{upload_id}/validation/rows-to-fix.xlsx")
+@workspace(Perm.MANAGE_DATASETS)
+def download_rows_to_fix(
+    request: HttpRequest, business_id: uuid.UUID, upload_id: uuid.UUID
+) -> HttpResponse:
+    """Every row needing correction with its values, problem cells marked."""
+    run = service.latest_run(_upload(upload_id))
+    fix = None
+    if run is not None:
+        fix = ValidationRun.objects.filter(id=run.id).values_list("fix_rows", flat=True).first()
+    if not fix:
+        raise HttpError(404, "There are no rows to fix.")
+    response = HttpResponse(fixfile.build(fix), content_type=XLSX)
+    response["Content-Disposition"] = 'attachment; filename="rows-to-fix.xlsx"'
+    response["Cache-Control"] = "no-store"
     return response
 
 

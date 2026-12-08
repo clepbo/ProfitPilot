@@ -15,9 +15,11 @@ import { CheckIcon } from "../ui/icons";
 import { Panel } from "../ui/PageHeader";
 import { TONE_CLASSES } from "./labels";
 import { SEVERITY_LABEL } from "./mapping";
-import { buildCards, handled, percent } from "./quality";
+import { buildCards, handled, impactText, percent } from "./quality";
+import { useWorkspace } from "../workspace/WorkspaceShell";
 
 const POLL_MS = 2000;
+const PREVIEW_ROWS = 8;
 
 /**
  * The data check of an upload: progress while it runs, then the
@@ -177,8 +179,11 @@ function DataCheck({
   mappingLink: string;
   onConfirm: (excludeErrorRows: boolean, mergeCategories: string[]) => void;
 }) {
+  const { business } = useWorkspace();
   const { cards, more } = buildCards(summary);
   const done = handled(summary);
+  const impact = impactText(summary.impact, business.currency);
+  const fixUrl = api.rowsToFixUrl(businessId, uploadId);
   const [merge, setMerge] = useState<Record<string, boolean>>({});
   const { errors, received } = summary.totals;
   const confirmed = Boolean(state.confirmed_at);
@@ -188,7 +193,7 @@ function DataCheck({
     .map((g) => g.id);
 
   return (
-    <section className="card overflow-hidden">
+    <section id="data-check" className="card scroll-mt-6 overflow-hidden">
       <div className="flex flex-wrap items-start gap-4 px-5 py-5 sm:px-6">
         <span
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
@@ -228,7 +233,8 @@ function DataCheck({
           state={state}
           errors={errors}
           received={received}
-          csv={api.issuesCsvUrl(businessId, uploadId, { severity: "error" })}
+          impact={impact}
+          fixUrl={fixUrl}
         />
       ) : null}
 
@@ -258,13 +264,22 @@ function DataCheck({
                     <p className="mt-0.5 text-fg-muted">
                       {card.kind === "errors" ? card.reasons.join(" · ") : card.body}
                     </p>
+                    <RowsPreview
+                      businessId={businessId}
+                      uploadId={uploadId}
+                      filters={card.download}
+                    />
                   </div>
                   <a
                     className="btn btn-ghost btn-sm"
-                    href={api.issuesCsvUrl(businessId, uploadId, card.download)}
+                    href={
+                      card.kind === "errors"
+                        ? fixUrl
+                        : api.issuesCsvUrl(businessId, uploadId, card.download)
+                    }
                     download
                   >
-                    Download the rows
+                    {card.kind === "errors" ? "Download rows to fix" : "Download the rows"}
                   </a>
                 </div>
               )}
@@ -305,10 +320,17 @@ function DataCheck({
               {errors ? "Leave them out and continue" : "Continue"}
             </button>
             {errors ? (
-              <span className="text-fg-muted">
+              <span className="min-w-0 flex-1 text-fg-muted">
                 We&apos;ll leave out {errors.toLocaleString()} {errors === 1 ? "row" : "rows"} (
-                {percent(errors, received)}). Or fix your file and upload it again with{" "}
-                <strong>Replace</strong> under Files.
+                {percent(errors, received)}
+                {impact?.worth ? `, ${impact.worth}` : ""}). Your reports won&apos;t include{" "}
+                {errors === 1 ? "it" : "them"}. To fix them, download the rows, correct the red
+                cells and add the file here with <strong>Add more files</strong>.
+                {impact?.warning ? (
+                  <span className="mt-1 block text-amber-800 dark:text-amber-200">
+                    {impact.warning}
+                  </span>
+                ) : null}
               </span>
             ) : null}
           </div>
@@ -323,12 +345,14 @@ function Outcome({
   state,
   errors,
   received,
-  csv,
+  impact,
+  fixUrl,
 }: {
   state: Validation;
   errors: number;
   received: number;
-  csv: string;
+  impact: ReturnType<typeof impactText>;
+  fixUrl: string;
 }) {
   const merged = state.decisions?.merge_categories ?? [];
   if (!state.exclude_error_rows && merged.length === 0) return null;
@@ -338,11 +362,19 @@ function Outcome({
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>
             We left out {errors.toLocaleString()} {errors === 1 ? "row" : "rows"} that couldn&apos;t
-            be used ({percent(errors, received)} of your data).
+            be used ({percent(errors, received)} of your rows
+            {impact?.worth ? `, ${impact.worth}` : ""}). Your reports don&apos;t include{" "}
+            {errors === 1 ? "it" : "them"} and say so. Corrected them? Add the file with{" "}
+            <strong>Add more files</strong> and we&apos;ll check again.
           </span>
-          <a className="link" href={csv} download>
-            See which rows
+          <a className="link" href={fixUrl} download>
+            Download rows to fix
           </a>
+          {impact?.warning ? (
+            <span className="block w-full text-amber-800 dark:text-amber-200">
+              {impact.warning}
+            </span>
+          ) : null}
         </p>
       ) : null}
       {merged.map((m) => (
@@ -686,5 +718,97 @@ function IssuesPanel({
         ) : null}
       </div>
     </Panel>
+  );
+}
+
+/** The first few problem rows of a card, shown in place. */
+function RowsPreview({
+  businessId,
+  uploadId,
+  filters,
+}: {
+  businessId: string;
+  uploadId: string;
+  filters: IssueFilters;
+}) {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<ValidationIssue[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [error, setError] = useState("");
+
+  async function toggle() {
+    const next = !open;
+    setOpen(next);
+    if (!next || rows) return;
+    const result = await api.issues(businessId, uploadId, filters);
+    if (result.ok) {
+      setRows(result.data.issues.slice(0, PREVIEW_ROWS));
+      setTotal(result.data.total);
+    } else setError(result.error);
+  }
+
+  return (
+    <div className="mt-1.5">
+      <button
+        type="button"
+        className="link text-sm"
+        aria-expanded={open}
+        onClick={() => void toggle()}
+      >
+        {open ? "Hide rows" : "See which rows"}
+      </button>
+      {open ? (
+        error ? (
+          <p className="mt-2 text-red-700 dark:text-red-300">{error}</p>
+        ) : !rows ? (
+          <p className="mt-2 flex items-center gap-2 text-fg-muted">
+            <Spinner className="h-3.5 w-3.5" /> Loading…
+          </p>
+        ) : (
+          <div className="mt-2 overflow-x-auto rounded-lg border border-line">
+            <table className="w-full min-w-[560px] text-left text-xs">
+              <thead className="border-b border-line text-fg-muted">
+                <tr>
+                  <th scope="col" className="px-3 py-1.5 font-medium">
+                    Where
+                  </th>
+                  <th scope="col" className="px-3 py-1.5 font-medium">
+                    Column
+                  </th>
+                  <th scope="col" className="px-3 py-1.5 font-medium">
+                    Value
+                  </th>
+                  <th scope="col" className="px-3 py-1.5 font-medium">
+                    What&apos;s wrong
+                  </th>
+                  <th scope="col" className="px-3 py-1.5 font-medium">
+                    How to fix
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {rows.map((issue) => (
+                  <tr key={issue.id}>
+                    <td className="whitespace-nowrap px-3 py-1.5">
+                      {issue.sheet}
+                      {issue.row !== null ? `, row ${issue.row.toLocaleString()}` : ""}
+                    </td>
+                    <td className="px-3 py-1.5">{issue.column}</td>
+                    <td className="max-w-[140px] truncate px-3 py-1.5 font-mono">{issue.value}</td>
+                    <td className="px-3 py-1.5">{issue.message}</td>
+                    <td className="px-3 py-1.5 text-fg-muted">{issue.suggestion}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {total > rows.length ? (
+              <p className="border-t border-line px-3 py-1.5 text-fg-muted">
+                Showing {rows.length} of {total.toLocaleString()}. The download has them all.
+              </p>
+            ) : null}
+          </div>
+        )
+      ) : null}
+    </div>
   );
 }

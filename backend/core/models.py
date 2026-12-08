@@ -285,8 +285,16 @@ class UploadStage(models.TextChoices):
 # Files can be added, removed or replaced until the data is confirmed for
 # processing. Changing a file after mapping sends the upload back to
 # inspection and drops the validation results (corrections, issue #34).
+# Confirmed uploads stay open to corrections until processing starts (M5):
+# any file change sends them back to inspection and a new data check.
 EDITABLE_STAGES = frozenset(
-    {UploadStage.UPLOADED, UploadStage.INSPECTED, UploadStage.MAPPED, UploadStage.VALIDATED}
+    {
+        UploadStage.UPLOADED,
+        UploadStage.INSPECTED,
+        UploadStage.MAPPED,
+        UploadStage.VALIDATED,
+        UploadStage.CONFIRMED,
+    }
 )
 
 
@@ -441,6 +449,9 @@ class ValidationRun(TenantModel):
     # [{"id", "table", "field", "into", "from": [...]}]}. Processing (M5)
     # applies them; the source files stay as they are.
     decisions = models.JSONField(default=dict, blank=True)
+    # Rows needing correction with their values and problems, for the
+    # "rows to fix" workbook (engine.Result.fix). Deferred on most reads.
+    fix_rows = models.JSONField(null=True, blank=True)
 
     class Meta(TenantModel.Meta):
         indexes: ClassVar = [models.Index(fields=["business", "upload", "-created_at"])]

@@ -121,6 +121,8 @@ def mapping_view(upload: DataUpload) -> dict[str, Any]:
                     {
                         "name": c["name"],
                         "type": c.get("type", ""),
+                        "filled": c.get("filled"),
+                        "blank": c.get("blank"),
                         "samples": samples[i][c["name"]],
                     }
                     for c in s.columns
@@ -131,7 +133,27 @@ def mapping_view(upload: DataUpload) -> dict[str, Any]:
         "entries": entries,
         "problems": found,
         "recognised": mapping.recognised(entries, found),
+        "checks": _checks(upload),
     }
+
+
+def _checks(upload: DataUpload) -> list[dict[str, Any]]:
+    """Per sheet, what the latest data check found, so the matching screen
+    can flag the sheets with problems."""
+    run = latest_run(upload)
+    if run is None or not run.summary:
+        return []
+    return [
+        {
+            "file_id": s["file_id"],
+            "sheet": s["sheet"],
+            "table": t["table"],
+            "errors": s.get("errors", 0),
+            "warnings": s.get("warnings", 0),
+        }
+        for t in run.summary.get("tables", [])
+        for s in t.get("sheets", [])
+    ]
 
 
 def lock_upload(upload_id: uuid.UUID) -> DataUpload | None:
@@ -177,6 +199,8 @@ def confirm_mapping(
     by_key = {(s.file_id, s.name): s for s in sheets}
     for entry in entries:
         sheet = by_key[(entry["file_id"], entry["sheet"])]
+        if sheet.is_fixes:
+            continue  # a one-off file of corrections, not a layout to remember
         remembered = mapping.saved_entry(entry)
         SavedMapping.objects.update_or_create(
             business_id=upload.business_id,
@@ -240,7 +264,10 @@ def start_validation(upload: DataUpload) -> ValidationRun:
 
 def latest_run(upload: DataUpload) -> ValidationRun | None:
     run: ValidationRun | None = (
-        ValidationRun.objects.filter(upload=upload).order_by("-created_at").first()
+        ValidationRun.objects.filter(upload=upload)
+        .defer("fix_rows")
+        .order_by("-created_at")
+        .first()
     )
     return run
 
@@ -266,12 +293,23 @@ def can_retry(upload: DataUpload, run: ValidationRun | None, job: Job | None) ->
 
 
 def auto_confirmable(summary: dict[str, Any]) -> bool:
-    """Small problems don't stop the person: rows with errors are at most
-    AUTO_EXCLUDE_MAX_SHARE of all rows and some rows remain."""
+    """Small problems don't stop the person. Rows with errors may be left out
+    without asking only when they are at most AUTO_EXCLUDE_MAX_SHARE of all
+    rows AND of the sales value, and no outlet or month loses more than
+    AUTO_EXCLUDE_MAX_SLICE_SHARE of its value. Otherwise the person decides."""
     totals = summary.get("totals", {})
     received = int(totals.get("received", 0))
     errors = int(totals.get("errors", 0))
-    return received > errors and errors <= received * settings.AUTO_EXCLUDE_MAX_SHARE
+    limit = settings.AUTO_EXCLUDE_MAX_SHARE
+    if not (received > errors and errors <= received * limit):
+        return False
+    impact = summary.get("impact")
+    if not errors or not impact:
+        return True
+    if float(impact.get("share", 0)) > limit:
+        return False
+    worst = impact.get("worst_slice")
+    return not (worst and float(worst.get("share", 0)) > settings.AUTO_EXCLUDE_MAX_SLICE_SHARE)
 
 
 def confirm(

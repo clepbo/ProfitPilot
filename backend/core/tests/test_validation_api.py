@@ -171,9 +171,10 @@ def test_small_workbook_end_to_end(
     assert "upload.mapping_confirmed" in actions
     assert "upload.validated" in actions
     assert actions[-1] == "upload.confirmed"
-    # Nothing can change once confirmed.
+    # The mapping can't change once confirmed, but corrections can still be
+    # added until processing starts (they send it back to a new check).
     detail = call(client, "GET", f"/b/{bid}/uploads/{uid}").json()
-    assert detail["editable"] is False
+    assert detail["editable"] is True
     again = _confirm_mapping(client, capture, bid, uid, view["entries"])
     assert again.status_code == 409
     # The source file is untouched.
@@ -527,3 +528,132 @@ def test_ai_fills_what_our_rules_missed(
     orders = next(e for e in view["entries"] if e["sheet"] == "Orders")
     assert orders["columns"]["Txn"] == "order_id"
     assert view["problems"] == []
+
+
+def test_left_out_rows_are_measured_flagged_and_downloadable(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    import io
+
+    from openpyxl import load_workbook
+
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, fid = _inspected_upload(owner, s3, capture, _workbook())
+    view = _mapping(client, bid, uid)
+    assert view["checks"] == []
+    orders = next(s for s in view["sheets"] if s["sheet"] == "Orders")
+    outlet = next(c for c in orders["columns"] if c["name"] == "outlet_id")
+    assert (outlet["filled"], outlet["blank"]) == (2, 1)
+    _confirm_mapping(client, capture, bid, uid, view["entries"])
+
+    # What the rows needing correction are worth: A-2 (₦2,500, bad date)
+    # and A-3 (500, no outlet) of 4,000 in sales; OUT-1 loses 2,500 of 3,500.
+    impact = _validation(client, bid, uid)["summary"]["impact"]
+    assert impact["table"] == "orders" and impact["field"] == "order_total"
+    assert (impact["total"], impact["left_out"]) == (4000, 3000)
+    assert impact["share"] == 0.75
+    worst = impact["worst_slice"]
+    assert (worst["field"], worst["value"], worst["left_out"]) == ("outlet_id", "OUT-1", 2500)
+
+    # The matching screen now flags the sheets with problems.
+    checks = {c["sheet"]: c for c in _mapping(client, bid, uid)["checks"]}
+    assert checks["Orders"]["errors"] == 2
+    assert checks["Order items"]["errors"] == 2
+    assert checks["Products"]["errors"] == 0
+
+    response = client.get(f"/api/b/{bid}/uploads/{uid}/validation/rows-to-fix.xlsx")
+    assert response.status_code == 200
+    assert response["Content-Type"].startswith("application/vnd.openxmlformats")
+    book = load_workbook(io.BytesIO(response.content))
+    assert book.sheetnames == ["Read me", "Orders", "Order items"]
+    sheet = book["Orders"]
+    header = [c.value for c in sheet[1]]
+    assert header[0] == "Where in your file" and header[-1] == "ProfitPilot ref"
+    assert "What to fix" in header
+    rows = list(sheet.iter_rows(min_row=2, values_only=True))
+    assert [r[header.index("Order ID")] for r in rows] == ["A-2", "A-3"]
+    assert rows[0][0] == "Sales.xlsx / Orders, row 3"
+    assert rows[0][-1] == f"{fid}|Orders|3"
+    date_cell = sheet.cell(row=2, column=header.index("Order date and time") + 1)
+    assert date_cell.fill.fgColor.rgb.endswith("FFC7CE")
+    assert date_cell.comment is not None and "isn't a date" in date_cell.comment.text
+    assert sheet.column_dimensions["H"].hidden or any(
+        d.hidden for d in sheet.column_dimensions.values()
+    )
+
+
+def test_rows_to_fix_needs_problems(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
+    assert client.get(f"/api/b/{bid}/uploads/{uid}/validation/rows-to-fix.xlsx").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("impact", "expected"),
+    [
+        (None, True),
+        ({"share": 0.001, "worst_slice": None}, True),
+        ({"share": 0.03, "worst_slice": None}, False),
+        ({"share": 0.001, "worst_slice": {"share": 0.04}}, True),
+        ({"share": 0.001, "worst_slice": {"share": 0.2}}, False),
+    ],
+)
+def test_leaving_rows_out_on_its_own_weighs_their_value(
+    settings: Any, impact: Any, expected: bool
+) -> None:
+    from core.validation.service import auto_confirmable
+
+    settings.AUTO_EXCLUDE_MAX_SHARE = 0.02
+    summary = {"totals": {"received": 1000, "errors": 5}, "impact": impact}
+    assert auto_confirmable(summary) is expected
+
+
+def test_corrected_rows_go_back_in_place_of_the_old_ones(
+    owner: Any, s3: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    import io
+
+    from openpyxl import load_workbook
+
+    capture = django_capture_on_commit_callbacks
+    client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
+    _confirm_mapping(client, capture, bid, uid, _mapping(client, bid, uid)["entries"])
+    done = call(client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {"exclude_error_rows": True})
+    assert done.json()["stage"] == "confirmed"
+
+    # The person fixes A-2's date and A-9's order in the downloaded file...
+    response = client.get(f"/api/b/{bid}/uploads/{uid}/validation/rows-to-fix.xlsx")
+    book = load_workbook(io.BytesIO(response.content))
+    orders = book["Orders"]
+    header = [c.value for c in orders[1]]
+    orders.cell(row=2, column=header.index("Order date and time") + 1, value="2026-06-03")
+    items = book["Order items"]
+    item_header = [c.value for c in items[1]]
+    for row in range(2, items.max_row + 1):
+        cell = items.cell(row=row, column=item_header.index("Order ID") + 1)
+        if cell.value == "A-9":
+            cell.value = "A-1"
+    fixed = io.BytesIO()
+    book.save(fixed)
+
+    # ...and drops it back into the same, already confirmed, upload.
+    _, added = put_and_complete(client, s3, capture, bid, uid, "rows-to-fix.xlsx", fixed.getvalue())
+    assert added.status_code == 200, added.content
+    view = _mapping(client, bid, uid)
+    fixes = {e["sheet"]: e for e in view["entries"] if e["source"] == "fixes"}
+    assert fixes["Orders"]["table"] == "orders"
+    assert fixes["Orders"]["columns"]["Order date and time"] == "order_datetime"
+    assert fixes["Orders"]["columns"]["ProfitPilot ref"] is None
+    assert fixes["Order items"]["table"] == "order_items"
+    assert view["problems"] == [] and view["recognised"] is True
+    assert _confirm_mapping(client, capture, bid, uid, view["entries"]).status_code == 200
+
+    summary = _validation(client, bid, uid)["summary"]
+    # 4 rows replaced; A-3 (no outlet) and the "two" quantity still need fixing.
+    assert summary["corrected"] == 4
+    assert summary["totals"]["errors"] == 2
+    assert summary["totals"]["received"] == 7
+    codes = {g["code"] for g in summary["groups"]}
+    assert "unexpected_column" not in codes and "duplicate_key" not in codes

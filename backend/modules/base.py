@@ -56,6 +56,12 @@ class TableSpec:
     required: bool = False
     # Fields that identify one row; two rows with the same values are duplicates.
     unique: tuple[str, ...] = ()
+    # The money field that sizes the business in this table, e.g. the order
+    # total. Rows left out are measured by it ("worth ₦1.2M, 0.3% of sales").
+    measure: str = ""
+    # Fields to check the left-out value per slice (an outlet, a month for
+    # dates), so problems bunched in one place aren't hidden by a small total.
+    slices: tuple[str, ...] = ()
 
     def get_field(self, key: str) -> FieldSpec | None:
         return next((f for f in self.fields if f.key == key), None)
