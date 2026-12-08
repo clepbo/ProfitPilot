@@ -11,13 +11,14 @@ import {
   type MappingView,
   type SchemaField,
   type SchemaTable,
+  type SheetCheck,
 } from "@/lib/api";
 import { CheckIcon } from "../ui/icons";
 import { Notice, Spinner } from "../auth/ui";
 import { PageHeader, Panel } from "../ui/PageHeader";
 import { useWorkspace } from "../workspace/WorkspaceShell";
 import { TONE_CLASSES } from "./labels";
-import { guessField, mappingProblems, withTable } from "./mapping";
+import { columnFlags, guessField, mappingProblems, withTable } from "./mapping";
 
 function sample(value: CellValue): string {
   if (value === null) return "";
@@ -145,6 +146,11 @@ export function MappingPage() {
               return (
                 <SheetRow
                   key={sheetKey(entry)}
+                  check={view.checks?.find(
+                    (c) => c.file_id === entry.file_id && c.sheet === entry.sheet,
+                  )}
+                  dataCheck={`${back}#data-check`}
+                  fixUrl={validation.rowsToFixUrl(business.id, uploadId)}
                   sheet={sheet}
                   entry={entry}
                   unsure={attention.includes(sheetKey(entry))}
@@ -261,6 +267,9 @@ function Question({
 }
 
 function SheetRow({
+  check,
+  dataCheck,
+  fixUrl,
   sheet,
   entry,
   unsure,
@@ -269,6 +278,9 @@ function SheetRow({
   showFile,
   onChange,
 }: {
+  check?: SheetCheck;
+  dataCheck: string;
+  fixUrl: string;
   sheet: MappingSheet;
   entry: MappingEntry;
   unsure: boolean;
@@ -291,6 +303,9 @@ function SheetRow({
       })
     : [];
   const matched = Object.values(entry.columns).filter(Boolean).length;
+  // Once the data is checked, what it found; before that, hints from the columns.
+  const checked = table && check && check.table === table.key ? check : undefined;
+  const flags = table && !checked ? columnFlags(sheet, entry, table) : [];
 
   return (
     <li className="flex flex-col gap-3 py-4">
@@ -320,6 +335,14 @@ function SheetRow({
         ) : questions.length ? (
           <span className="badge bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
             {questions.length === 1 ? "1 question" : `${questions.length} questions`}
+          </span>
+        ) : checked?.errors ? (
+          <span className="badge bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-200">
+            {checked.errors.toLocaleString()} {checked.errors === 1 ? "row" : "rows"} to fix
+          </span>
+        ) : flags.length ? (
+          <span className="badge bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+            {flags.length === 1 ? "1 thing to check" : `${flags.length} things to check`}
           </span>
         ) : (
           <span className={`badge ${TONE_CLASSES.ok}`}>
@@ -352,6 +375,37 @@ function SheetRow({
           ))}
         </select>
       </div>
+
+      {checked?.errors ? (
+        <p className="flex flex-wrap gap-x-3 gap-y-1 rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-200">
+          <span>
+            {checked.errors.toLocaleString()} {checked.errors === 1 ? "row" : "rows"} in this sheet
+            can&apos;t be used as {checked.errors === 1 ? "it is" : "they are"}. Reports leave{" "}
+            {checked.errors === 1 ? "it" : "them"} out until fixed.
+          </span>
+          <Link className="link" href={dataCheck}>
+            See which rows
+          </Link>
+          <a className="link" href={fixUrl} download>
+            Download rows to fix
+          </a>
+        </p>
+      ) : flags.length ? (
+        <div className="rounded-lg bg-amber-50 px-4 py-2.5 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+          <p className="font-medium">Worth a look before we check:</p>
+          <ul className="mt-1 list-disc pl-5">
+            {flags.slice(0, 4).map((flag) => (
+              <li key={flag}>{flag}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {table && sheet.columns.some((c) => c.name === "ProfitPilot ref") ? (
+        <p className="text-sm text-fg-muted">
+          Your corrected {table.label.toLowerCase()}. They replace the rows they fix.
+        </p>
+      ) : null}
 
       {table && unsure && !questions.length ? (
         <p className="text-sm text-fg-muted">

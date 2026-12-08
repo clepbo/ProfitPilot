@@ -1,5 +1,12 @@
 import type { MappingEntry, SchemaTable } from "@/lib/api";
-import { answerField, guessField, mappingProblems, questions, withTable } from "./mapping";
+import {
+  answerField,
+  columnFlags,
+  guessField,
+  mappingProblems,
+  questions,
+  withTable,
+} from "./mapping";
 
 const tables: SchemaTable[] = [
   {
@@ -98,5 +105,37 @@ describe("questions", () => {
       entry("orders", { A: "order_id", B: "order_id", C: "order_total" }),
     ]);
     expect(q).toMatchObject({ kind: "field", columns: ["A", "B"] });
+  });
+});
+
+describe("columnFlags", () => {
+  it("flags gaps and values of the wrong kind before the check", () => {
+    const sheet = {
+      file_id: "f",
+      sheet: "Sheet1",
+      file_name: "Sales.xlsx",
+      row_count: 10,
+      columns: [
+        { name: "Receipt", type: "text", filled: 8, blank: 2, samples: [] },
+        { name: "Amount", type: "mixed", filled: 10, blank: 0, samples: [] },
+        { name: "Channel", type: "empty", filled: 0, blank: 10, samples: [] },
+        { name: "Notes", type: "text", filled: 3, blank: 7, samples: [] },
+      ],
+    };
+    const flags = columnFlags(
+      sheet,
+      entry("orders", {
+        Receipt: "order_id",
+        Amount: "order_total",
+        Channel: "channel",
+        Notes: null,
+      }),
+      tables[0]!,
+    );
+    expect(flags).toEqual([
+      "Order ID: 2 rows have no value, so they can't be used.",
+      "Order total: some values in “Amount” don't look like numbers.",
+      "Channel (column “Channel”) is empty.",
+    ]);
   });
 });

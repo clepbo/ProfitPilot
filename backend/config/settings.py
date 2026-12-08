@@ -303,6 +303,7 @@ AI_MATCH_MODEL = env.str("AI_MATCH_MODEL", default="claude-opus-5-5")
 # Rows with errors are left out without asking when they are at most this
 # share of all rows; above it the person decides (2026-12-08).
 AUTO_EXCLUDE_MAX_SHARE = env.float("AUTO_EXCLUDE_MAX_SHARE", default=0.02)
+AUTO_EXCLUDE_MAX_SLICE_SHARE = env.float("AUTO_EXCLUDE_MAX_SLICE_SHARE", default=0.05)
 
 # --- Redis / Celery / cache -------------------------------------------------
 

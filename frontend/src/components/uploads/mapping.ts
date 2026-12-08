@@ -1,4 +1,10 @@
-import type { MappingEntry, MappingProblem, SchemaField, SchemaTable } from "@/lib/api";
+import type {
+  MappingEntry,
+  MappingProblem,
+  MappingSheet,
+  SchemaField,
+  SchemaTable,
+} from "@/lib/api";
 
 /**
  * What stops a mapping from being confirmed. Mirrors
@@ -124,4 +130,40 @@ export function answerField(entry: MappingEntry, field: string, column: string):
   for (const [name, value] of Object.entries(columns)) if (value === field) columns[name] = null;
   columns[column] = field;
   return { ...entry, columns };
+}
+
+/**
+ * What we can already tell from the columns before the data check runs:
+ * empty columns, gaps in required fields, values that don't look like the
+ * numbers or dates a field needs. Hints only; the check decides.
+ */
+export function columnFlags(
+  sheet: MappingSheet,
+  entry: MappingEntry,
+  table: SchemaTable,
+): string[] {
+  const flags: string[] = [];
+  for (const column of sheet.columns) {
+    const field = table.fields.find((f) => f.key === entry.columns[column.name]);
+    if (!field) continue;
+    const blank = column.blank ?? 0;
+    if (column.type === "empty") {
+      flags.push(`${field.label} (column “${column.name}”) is empty.`);
+      continue;
+    }
+    if (field.required && blank > 0)
+      flags.push(
+        `${field.label}: ${blank.toLocaleString()} ${blank === 1 ? "row has" : "rows have"} no value, so ${blank === 1 ? "it" : "they"} can't be used.`,
+      );
+    if (field.type === "number" && ["text", "date", "mixed"].includes(column.type))
+      flags.push(
+        `${field.label}: ${column.type === "mixed" ? "some values" : "the values"} in “${column.name}” don't look like numbers.`,
+      );
+    if (
+      (field.type === "date" || field.type === "datetime") &&
+      ["text", "mixed"].includes(column.type)
+    )
+      flags.push(`${field.label}: some values in “${column.name}” may not be dates.`);
+  }
+  return flags;
 }

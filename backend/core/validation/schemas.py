@@ -28,6 +28,8 @@ class MappingOut(Schema):
     sheets: list[dict[str, Any]]
     entries: list[dict[str, Any]]
     problems: list[dict[str, Any]]
+    # After a data check: per sheet, rows needing correction and warnings.
+    checks: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ValidationOut(Schema):

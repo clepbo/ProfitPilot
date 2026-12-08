@@ -503,7 +503,22 @@ export type MappingSheet = {
   file_name: string;
   sheet: string;
   row_count: number;
-  columns: { name: string; type: string; samples: CellValue[] }[];
+  columns: {
+    name: string;
+    type: string;
+    filled?: number | null;
+    blank?: number | null;
+    samples: CellValue[];
+  }[];
+};
+
+/** What the latest data check found in one sheet. */
+export type SheetCheck = {
+  file_id: string;
+  sheet: string;
+  table: string;
+  errors: number;
+  warnings: number;
 };
 
 export type MappingEntry = {
@@ -531,6 +546,7 @@ export type MappingView = {
   sheets: MappingSheet[];
   entries: MappingEntry[];
   problems: MappingProblem[];
+  checks?: SheetCheck[];
 };
 
 export type IssueGroup = {
@@ -550,7 +566,13 @@ export type IssueGroup = {
 export type QualityTable = {
   table: string;
   label: string;
-  sheets: { file_id: string; file_name: string; sheet: string }[];
+  sheets: {
+    file_id: string;
+    file_name: string;
+    sheet: string;
+    errors?: number;
+    warnings?: number;
+  }[];
   received: number;
   valid: number;
   warnings: number;
@@ -569,6 +591,29 @@ export type QualitySummary = {
   notes: string[];
   unchecked: string[];
   category_groups: CategoryGroup[];
+  impact?: Impact | null;
+  /** Rows replaced by corrected rows from a "rows to fix" file. */
+  corrected?: number;
+};
+
+/** What the rows needing correction are worth, in the module's money field. */
+export type Impact = {
+  table: string;
+  table_label: string;
+  field: string;
+  field_label: string;
+  total: number;
+  left_out: number;
+  share: number;
+  unknown_rows: number;
+  worst_slice: {
+    field: string;
+    field_label: string;
+    value: string;
+    total: number;
+    left_out: number;
+    share: number;
+  } | null;
 };
 
 export type CategoryGroup = {
@@ -650,6 +695,9 @@ export const validation = {
     const qs = query.toString();
     return up(id, `/${uploadId}/validation/issues.csv${qs ? `?${qs}` : ""}`);
   },
+  /** An Excel file of the rows needing correction, problem cells marked. */
+  rowsToFixUrl: (id: string, uploadId: string) =>
+    up(id, `/${uploadId}/validation/rows-to-fix.xlsx`),
 };
 
 /**

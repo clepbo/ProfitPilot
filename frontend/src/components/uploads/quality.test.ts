@@ -1,5 +1,5 @@
 import type { IssueGroup, QualitySummary } from "@/lib/api";
-import { buildCards, handled, noun, percent, reason } from "./quality";
+import { buildCards, handled, impactText, noun, percent, reason, sliceName } from "./quality";
 
 function group(partial: Partial<IssueGroup>): IssueGroup {
   return {
@@ -132,5 +132,60 @@ describe("wording helpers", () => {
     expect(percent(100, 48705)).toBe("0.2%");
     expect(percent(1, 48705)).toBe("less than 0.1%");
     expect(percent(25, 100)).toBe("25%");
+  });
+});
+
+describe("impactText", () => {
+  const impact = {
+    table: "orders",
+    table_label: "Orders",
+    field: "order_total",
+    field_label: "Order total",
+    total: 400_000_000,
+    left_out: 1_200_000,
+    share: 0.003,
+    unknown_rows: 0,
+    worst_slice: null,
+  };
+
+  it("says what the left-out rows are worth", () => {
+    const text = impactText(impact, "NGN");
+    expect(text?.worth).toMatch(/^worth .*1\.2M, 0\.3% of your sales$/);
+    expect(text?.warning).toBe("");
+  });
+
+  it("calls out a month or outlet that loses a lot", () => {
+    const month = impactText(
+      {
+        ...impact,
+        worst_slice: {
+          field: "order_datetime",
+          field_label: "Order date and time",
+          value: "2026-03",
+          total: 10_000_000,
+          left_out: 1_000_000,
+          share: 0.1,
+        },
+      },
+      "NGN",
+    );
+    expect(month?.warning).toBe(
+      "Most of it is in March 2026: 10% of its sales, so its figures would look lower than they were.",
+    );
+    expect(
+      sliceName({
+        field: "outlet_id",
+        field_label: "Outlet ID",
+        value: "OUT-1",
+        total: 1,
+        left_out: 1,
+        share: 1,
+      }),
+    ).toBe("outlet OUT-1");
+  });
+
+  it("says nothing when nothing is left out", () => {
+    expect(impactText({ ...impact, left_out: 0 }, "NGN")).toBeNull();
+    expect(impactText(null, "NGN")).toBeNull();
   });
 });

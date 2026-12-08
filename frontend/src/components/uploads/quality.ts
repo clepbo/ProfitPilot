@@ -1,4 +1,4 @@
-import type { CategoryGroup, IssueGroup, IssueFilters, QualitySummary } from "@/lib/api";
+import type { CategoryGroup, Impact, IssueGroup, IssueFilters, QualitySummary } from "@/lib/api";
 
 /**
  * Turns the full data-quality summary into what an owner needs: a verdict,
@@ -70,6 +70,10 @@ export function handled(summary: QualitySummary): string[] {
     if (g.code === "number_reformatted")
       lines.push(`${n(g.count)} amounts typed as text (like “₦350,000”) read as numbers`);
   }
+  if (summary.corrected)
+    lines.push(
+      `${n(summary.corrected)} ${summary.corrected === 1 ? "row" : "rows"} replaced by your corrections`,
+    );
   const ignored = summary.tables.flatMap((t) => t.unmatched_columns);
   if (ignored.length)
     lines.push(
@@ -129,4 +133,67 @@ export function percent(part: number, whole: number): string {
   const value = (part / whole) * 100;
   if (value > 0 && value < 0.1) return "less than 0.1%";
   return `${value < 10 ? value.toFixed(1) : Math.round(value)}%`;
+}
+
+/** "₦1.2M": short money for sentences. */
+export function money(value: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat("en", {
+      style: "currency",
+      currency,
+      currencyDisplay: "narrowSymbol",
+      notation: Math.abs(value) >= 100_000 ? "compact" : "standard",
+      maximumFractionDigits: Math.abs(value) >= 100_000 ? 1 : 0,
+    }).format(value);
+  } catch {
+    return `${currency} ${Math.round(value).toLocaleString()}`;
+  }
+}
+
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** "June 2026" for a month slice, "outlet ID OUT-1" for others. */
+export function sliceName(slice: NonNullable<Impact["worst_slice"]>): string {
+  const month = /^(\d{4})-(\d{2})$/.exec(slice.value);
+  if (month) return `${MONTHS[Number(month[2]) - 1] ?? month[2]} ${month[1]}`;
+  const label = slice.field_label.replace(/ ID$/, "").toLowerCase();
+  return `${label} ${slice.value}`;
+}
+
+// A slice losing more than this is called out: its figures would mislead.
+export const SLICE_WARNING = 0.05;
+
+/**
+ * What leaving the rows out does to the numbers, in plain words: their
+ * value and share of sales, and the slice (outlet, month) hit hardest.
+ */
+export function impactText(
+  impact: Impact | null | undefined,
+  currency: string,
+): { worth: string; warning: string } | null {
+  if (!impact || !impact.total || (!impact.left_out && !impact.unknown_rows)) return null;
+  const what =
+    impact.table_label.toLowerCase() === "orders" ? "sales" : impact.field_label.toLowerCase();
+  const worth = impact.left_out
+    ? `worth ${money(impact.left_out, currency)}, ${percent(impact.left_out, impact.total)} of your ${what}`
+    : "";
+  const slice = impact.worst_slice;
+  const warning =
+    slice && slice.share > SLICE_WARNING
+      ? `Most of it is in ${sliceName(slice)}: ${percent(slice.left_out, slice.total)} of its ${what}, so its figures would look lower than they were.`
+      : "";
+  return { worth, warning };
 }

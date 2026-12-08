@@ -152,7 +152,9 @@ export function UploadDetail() {
 
   const checked = CHECKED_STAGES.has(upload.stage);
   const reading = sending.some((x) => !x.error) || files.some((f) => isBusy(f.status));
-  const canAdd = editable && !full && !checked;
+  // After the check, files can still be added: corrected rows or a missing file.
+  const canAdd =
+    editable && !full && (!checked || ["validated", "confirmed"].includes(upload.stage));
 
   return (
     <div className="max-w-5xl">
@@ -260,7 +262,9 @@ export function UploadDetail() {
                   <PlusIcon width={16} height={16} /> Add more files
                 </button>
                 <span className="text-fg-muted">
-                  Only if you have another file for the same period.
+                  {checked
+                    ? "Your corrected rows to fix, or another file for the same period. We'll check again."
+                    : "Only if you have another file for the same period."}
                 </span>
               </div>
             ) : null}
