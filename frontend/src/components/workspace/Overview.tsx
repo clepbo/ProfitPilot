@@ -3,6 +3,9 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { roleLabel, uploads, type DataUpload } from "@/lib/api";
+import { reports, type Report } from "@/lib/reports";
+import { Headline } from "../reports/ReportsPage";
+import { TrendChart } from "../reports/TrendChart";
 import { CheckItem, Notice } from "../auth/ui";
 import {
   ArrowRightIcon,
@@ -39,6 +42,17 @@ export function Overview() {
   const base = `/b/${business.id}`;
   const canUpload = can("manage_datasets");
   const [list, setList] = useState<DataUpload[] | null>(null);
+  const [report, setReport] = useState<Report | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void reports.latest(business.id).then((result) => {
+      if (!cancelled && result.ok) setReport(result.data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [business.id]);
 
   useEffect(() => {
     if (!canUpload) return;
@@ -82,7 +96,7 @@ export function Overview() {
       ) : canUpload && list && !done ? (
         <FirstUpload businessName={business.name} unfinished={unfinished} base={base} />
       ) : null}
-      {!canUpload ? (
+      {!canUpload && !report ? (
         <div className="mb-6">
           <Notice tone="info">
             Your figures appear here once an Owner or Analyst of {business.name} uploads data.
@@ -90,33 +104,50 @@ export function Overview() {
         </div>
       ) : null}
 
-      <section aria-label="Key figures" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {METRICS.map((metric) => (
-          <div key={metric.label} className="card p-5">
-            <p className="text-sm font-medium text-fg-muted">{metric.label}</p>
-            <p className="mt-3 text-3xl font-semibold tracking-tight text-fg-muted/60">—</p>
-            <p className="mt-2 text-xs text-fg-muted">{metric.hint}</p>
-          </div>
-        ))}
-      </section>
+      {report ? (
+        <>
+          <p className="mb-3 text-sm text-fg-muted">
+            {report.period.label}
+            {report.previous ? `, compared with ${report.previous.label}` : ""}
+          </p>
+          <Headline
+            report={report}
+            sections={Object.fromEntries(report.sections.map((s) => [s.key, s]))}
+          />
+        </>
+      ) : (
+        <section aria-label="Key figures" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {METRICS.map((metric) => (
+            <div key={metric.label} className="card p-5">
+              <p className="text-sm font-medium text-fg-muted">{metric.label}</p>
+              <p className="mt-3 text-3xl font-semibold tracking-tight text-fg-muted/60">—</p>
+              <p className="mt-2 text-xs text-fg-muted">{metric.hint}</p>
+            </div>
+          ))}
+        </section>
+      )}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
-        <Panel
-          title="Profit over time"
-          description={`In ${business.currency}, once your first dataset is processed`}
-          className="lg:col-span-2"
-        >
-          <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-line-strong bg-surface-muted/50 px-6 py-10 text-center">
-            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">
-              <ChartIcon width={24} height={24} />
-            </span>
-            <p className="max-w-sm text-sm text-fg-muted">
-              {done
-                ? "Your data is in. Charts appear here once reports are ready."
-                : "Your profit chart appears here after your first upload."}
-            </p>
-          </div>
-        </Panel>
+        {report ? (
+          <ReportSummary report={report} base={base} />
+        ) : (
+          <Panel
+            title="Profit over time"
+            description={`In ${business.currency}, once your first dataset is processed`}
+            className="lg:col-span-2"
+          >
+            <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-line-strong bg-surface-muted/50 px-6 py-10 text-center">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">
+                <ChartIcon width={24} height={24} />
+              </span>
+              <p className="max-w-sm text-sm text-fg-muted">
+                {done
+                  ? "Your data is in. Charts appear here once reports are ready."
+                  : "Your profit chart appears here after your first upload."}
+              </p>
+            </div>
+          </Panel>
+        )}
 
         <div className="flex flex-col gap-6">
           <Panel title="Get started">
@@ -158,8 +189,22 @@ export function Overview() {
                   <CheckItem done={done}>Upload your sales file</CheckItem>
                 )}
               </li>
-              <li className="text-fg-muted">
-                <CheckItem done={false}>See your profit report</CheckItem>
+              <li className={report ? "" : "text-fg-muted"}>
+                {report ? (
+                  <Link
+                    href={`${base}/reports`}
+                    className="group flex items-center justify-between"
+                  >
+                    <CheckItem done>See your profit report</CheckItem>
+                    <ArrowRightIcon
+                      width={16}
+                      height={16}
+                      className="text-fg-muted transition group-hover:translate-x-0.5 group-hover:text-fg"
+                    />
+                  </Link>
+                ) : (
+                  <CheckItem done={false}>See your profit report</CheckItem>
+                )}
               </li>
             </ol>
           </Panel>
@@ -214,6 +259,38 @@ function SetupPrompt({ businessId, businessName }: { businessId: string; busines
         </Link>
       </div>
     </section>
+  );
+}
+
+/** The plain verdicts of the latest report, with the sales trend. */
+function ReportSummary({ report, base }: { report: Report; base: string }) {
+  const trend = report.sections.find((s) => s.key === "sales")?.series[0];
+  const verdicts = report.sections.filter((s) => !s.missing && s.verdict).slice(0, 4);
+  return (
+    <Panel
+      title="What happened"
+      description={report.period.label}
+      className="lg:col-span-2"
+      actions={
+        <Link href={`${base}/reports`} className="link text-sm">
+          See all reports
+        </Link>
+      }
+    >
+      <ul className="flex flex-col gap-3">
+        {verdicts.map((s) => (
+          <li key={s.key} className="text-sm">
+            <span className="font-medium">{s.title}: </span>
+            <span className="text-fg-muted">{s.verdict}</span>
+          </li>
+        ))}
+      </ul>
+      {trend ? (
+        <div className="mt-5">
+          <TrendChart series={trend} currency={report.currency} />
+        </div>
+      ) : null}
+    </Panel>
   );
 }
 

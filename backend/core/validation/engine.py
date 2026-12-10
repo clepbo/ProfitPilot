@@ -85,6 +85,8 @@ class _Record:
     raw: dict[str, Any]
     parsed: dict[str, Any] = field(default_factory=dict)
     severity: str = "valid"
+    # An exact copy of an earlier row: reported, counted once (M5 skips it).
+    duplicate: bool = False
     # (field, column, message, suggestion) of each error, for the fix workbook.
     problems: list[tuple[str, str, str, str]] | None = None
 
@@ -432,6 +434,7 @@ class _Validator:
                     seen[signature] = record
                     continue
                 exact.add(id(record))
+                record.duplicate = True
                 self._issue(
                     table,
                     record,
@@ -792,13 +795,71 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
-def validate(module: IndustryModule, sheets: list[SheetInput]) -> Result:
+def _run(module: IndustryModule, sheets: list[SheetInput]) -> _Validator:
     validator = _Validator(module, sheets)
     validator.read()
     validator.check_cells()
     validator.check_duplicates()
     validator.check_categories()
     validator.check_references()
+    return validator
+
+
+def validate(module: IndustryModule, sheets: list[SheetInput]) -> Result:
+    validator = _run(module, sheets)
     return Result(
         summary=validator.summary(), issues=validator.out.issues, fix=validator.fix_rows()
     )
+
+
+@dataclass
+class CleanTable:
+    """One table as processing (M5) sees it: the parsed values of every row
+    that is kept, in file order."""
+
+    key: str
+    # Mapped field keys. A field that isn't mapped is absent from every row.
+    fields: frozenset[str]
+    rows: list[dict[str, Any]]
+    # Rows with errors that were left out, with their parsed values (a value
+    # that couldn't be read is missing), so their worth can be reported.
+    left_out: list[dict[str, Any]]
+    received: int
+    duplicates: int
+
+
+@dataclass
+class Cleaned:
+    result: Result
+    tables: dict[str, CleanTable]
+
+
+def clean(module: IndustryModule, sheets: list[SheetInput]) -> Cleaned:
+    """Validate exactly as the data check did, then keep what processing
+    uses: rows without errors, each exact duplicate once. Because it is the
+    same engine, the rows left out and the parsed values (e.g. "₦350,000" ->
+    350000, day-first text dates) match what the person saw and confirmed.
+    Corrected rows from a "rows to fix" sheet already replace their originals."""
+    validator = _run(module, sheets)
+    tables: dict[str, CleanTable] = {}
+    for key, table in validator.tables.items():
+        kept: list[dict[str, Any]] = []
+        bad: list[dict[str, Any]] = []
+        duplicates = 0
+        for record in table.records:
+            if record.severity == "error":
+                bad.append(record.parsed)
+            elif record.duplicate:
+                duplicates += 1
+            else:
+                kept.append(record.parsed)
+        tables[key] = CleanTable(
+            key=key,
+            fields=frozenset(table.mapped),
+            rows=kept,
+            left_out=bad,
+            received=len(table.records),
+            duplicates=duplicates,
+        )
+    result = Result(summary=validator.summary(), issues=[], fix={})
+    return Cleaned(result=result, tables=tables)

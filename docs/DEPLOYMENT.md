@@ -115,7 +115,7 @@ Every deploy runs `manage.py check_db_role` and fails on purpose if `DATABASE_UR
 
    Upload limits (all optional): `UPLOAD_MAX_FILE_MB` (50), `UPLOAD_MAX_FILES_PER_UPLOAD` (20), `UPLOAD_MAX_ROWS_PER_SHEET` (500000), `UPLOAD_MAX_COLUMNS` (200), `UPLOAD_MAX_SHEETS` (50), `UPLOAD_MAX_UNCOMPRESSED_MB` (400), `UPLOAD_PENDING_TTL_HOURS` (24), `VALIDATION_MAX_ROWS` (150000 rows per data check, about 1.3 KB of memory each while it runs). The free instance has 512 MB of memory, so raise the size limits only with a bigger instance.
 
-   AI column matching (optional): set `ANTHROPIC_API_KEY` (secret) on the API service to turn it on; `AI_MATCH_MODEL` defaults to `claude-opus-5-5`. Without the key, matching uses rules only and asks the person when unsure. `AUTO_EXCLUDE_MAX_SHARE` (0.02) is the largest share of error rows left out without asking.
+   AI column matching (optional): set `ANTHROPIC_API_KEY` (secret) on the API service to turn it on; `AI_MATCH_MODEL` defaults to `claude-opus-5-5`. Without the key, matching uses rules only and asks the person when unsure. `AUTO_EXCLUDE_MAX_SHARE` (0.02) is the largest share of error rows left out without asking. Processing (M5) has safe defaults: `PROCESS_TIME_LIMIT_SECONDS` (900), `REPORT_RUNS_WITH_FACTS` (3, report numbers kept for the latest processed uploads) and `REPORT_MAX_FACTS` (400000); none needs setting.
 
 ## 5. Vercel (web)
 

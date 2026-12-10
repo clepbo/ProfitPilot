@@ -11,6 +11,7 @@ import pytest
 
 from config.api import api
 from core.models import Invitation
+from core.tests.processing_helpers import make_run
 from core.tests.workspace_helpers import call, invite_and_join, owner_with_business
 from core.workspaces import tenancy
 
@@ -87,7 +88,9 @@ def two_businesses() -> dict[str, Any]:
     a_file = call(
         a_client, "POST", f"/b/{a['id']}/uploads/{a_upload}/files", {"name": "a.csv", "size": 10}
     ).json()["file"]["id"]
+    a_run = make_run(a["id"]).id
     return {
+        "a_run": a_run,
         "a_upload": a_upload,
         "a_file": a_file,
         "a": a,
@@ -107,6 +110,7 @@ def test_outsider_gets_404_on_every_workspace_endpoint(two_businesses: dict[str,
         "invitation_id": t["a_invitation"],
         "upload_id": t["a_upload"],
         "file_id": t["a_file"],
+        "run_id": t["a_run"],
     }
     for path, method in _workspace_operations():
         response = call(t["b_client"], method, _fill(path, ids), BODY)
@@ -124,9 +128,12 @@ def test_own_business_cannot_reach_other_businesses_objects(
         "invitation_id": t["a_invitation"],
         "upload_id": t["a_upload"],
         "file_id": t["a_file"],
+        "run_id": t["a_run"],
     }
     for path, method in _workspace_operations():
-        if not any(f"{{{k}}}" in path for k in ("member_id", "invitation_id", "upload_id")):
+        if not any(
+            f"{{{k}}}" in path for k in ("member_id", "invitation_id", "upload_id", "run_id")
+        ):
             continue
         response = call(t["b_client"], method, _fill(path, ids), BODY)
         assert response.status_code == 404, f"{method} {path}: {response.status_code}"
@@ -146,7 +153,7 @@ def test_other_business_data_is_unchanged_and_unlisted(two_businesses: dict[str,
     b_audit = call(t["b_client"], "GET", f"/b/{t['b']['id']}/audit").json()
     assert [e["action"] for e in b_audit] == ["business.profile_updated", "business.created"]
     a_uploads = call(t["a_client"], "GET", f"/b/{t['a']['id']}/uploads").json()["uploads"]
-    assert [len(u["files"]) for u in a_uploads] == [1]
+    assert sorted(len(u["files"]) for u in a_uploads) == [0, 1]
     assert call(t["b_client"], "GET", f"/b/{t['b']['id']}/uploads").json()["uploads"] == []
 
 

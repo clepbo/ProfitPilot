@@ -294,7 +294,9 @@ class UploadStage(models.TextChoices):
 # processing. Changing a file after mapping sends the upload back to
 # inspection and drops the validation results (corrections, issue #34).
 # Confirmed uploads stay open to corrections until processing starts (M5):
-# any file change sends them back to inspection and a new data check.
+# any file change sends them back to inspection and a new data check. Files
+# are locked only while processing runs (PROCESSED); a READY or FAILED upload
+# takes corrections again, and its reports stay until new ones are ready.
 EDITABLE_STAGES = frozenset(
     {
         UploadStage.UPLOADED,
@@ -302,6 +304,8 @@ EDITABLE_STAGES = frozenset(
         UploadStage.MAPPED,
         UploadStage.VALIDATED,
         UploadStage.CONFIRMED,
+        UploadStage.READY,
+        UploadStage.FAILED,
     }
 )
 
@@ -396,6 +400,9 @@ class Job(TenantModel):
     # Short description of the current step, e.g. "Reading sheet Orders".
     step = models.CharField(max_length=200, blank=True)
     error = models.TextField(blank=True)
+    # What went wrong in technical terms, for platform staff only. Never
+    # returned by the API (issue #44).
+    detail = models.TextField(blank=True)
     attempts = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(default=timezone.now)
     started_at = models.DateTimeField(null=True, blank=True)
@@ -499,6 +506,98 @@ class ValidationIssue(TenantModel):
 
     def __str__(self) -> str:
         return f"{self.severity} {self.code} at {self.sheet}:{self.row}"
+
+
+# --- Processing and reports (M5) ----------------------------------------------------
+#
+# Confirming an upload's data check starts processing: the confirmed mapping
+# and decisions are applied to the source files with the validation engine,
+# the result is recorded as an immutable DatasetVersion, and the industry
+# module turns it into ReportFacts (small daily aggregates) for a ReportRun.
+# Reports for any period are computed from the facts, so changing the period
+# or a filter never reprocesses the files.
+
+
+class DatasetVersion(TenantModel):
+    """Exactly what one processing used, so every figure can be traced back:
+    which files (by checksum), which mapping and decisions, and how many rows
+    of each table were kept or left out. Never changed after it is written (a
+    database trigger refuses updates)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    upload = models.ForeignKey(DataUpload, on_delete=models.CASCADE, related_name="+")
+    validation_run_id = models.UUIDField()
+    # sha256 of the file checksums, mapping and decisions.
+    fingerprint = models.CharField(max_length=64)
+    # [{"id", "name", "sha256", "size"}]
+    files = models.JSONField(default=list)
+    mapping = models.JSONField()
+    decisions = models.JSONField(default=dict)
+    exclude_error_rows = models.BooleanField(default=False)
+    # Per table: {"received", "kept", "left_out", "duplicates"}.
+    row_counts = models.JSONField(default=dict)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantModel.Meta):
+        indexes: ClassVar = [models.Index(fields=["business", "upload", "-created_at"])]
+
+    def __str__(self) -> str:
+        return f"dataset {self.id}"
+
+
+class ReportRun(TenantModel):
+    """One processing of a dataset version by an industry module. The run
+    records the module version and the business settings it used; its
+    facts are the numbers every report reads."""
+
+    class Status(models.TextChoices):
+        RUNNING = "running", "Working out your numbers"
+        READY = "ready", "Ready"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    upload = models.ForeignKey(DataUpload, on_delete=models.CASCADE, related_name="+")
+    dataset = models.ForeignKey(DatasetVersion, on_delete=models.CASCADE, related_name="runs")
+    module_key = models.CharField(max_length=32)
+    module_version = models.CharField(max_length=32)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.RUNNING)
+    # Business settings used: currency, timezone, industry and profile answers.
+    parameters = models.JSONField(default=dict)
+    # What the numbers are based on (core/processing/coverage.py).
+    coverage = models.JSONField(default=dict)
+    # Small notes from the module (e.g. how costs were worked out).
+    meta = models.JSONField(default=dict)
+    # Fact rows written per kind.
+    fact_counts = models.JSONField(default=dict)
+    data_start = models.DateField(null=True, blank=True)
+    data_end = models.DateField(null=True, blank=True)
+    created_by_id = models.UUIDField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta(TenantModel.Meta):
+        indexes: ClassVar = [models.Index(fields=["business", "status", "-finished_at"])]
+
+    def __str__(self) -> str:
+        return f"report run {self.id} ({self.status})"
+
+
+class ReportFact(TenantModel):
+    """One pre-aggregated row from a module, e.g. sales of one outlet on one
+    day. `day` is empty for undated facts (a product list, a stock count
+    without a date). `data` holds the dimensions and measures."""
+
+    id = models.BigAutoField(primary_key=True)
+    run = models.ForeignKey(ReportRun, on_delete=models.CASCADE, related_name="facts")
+    kind = models.CharField(max_length=32)
+    day = models.DateField(null=True, blank=True)
+    data = models.JSONField()
+
+    class Meta(TenantModel.Meta):
+        indexes: ClassVar = [models.Index(fields=["run", "kind", "day"])]
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.day}"
 
 
 class StorageUsage(models.Model):
