@@ -20,12 +20,20 @@ import { takeHandOff } from "./handoff";
 import { ACCEPT, FILE_STATUS, isBusy, precheck, TONE_CLASSES } from "./labels";
 import { SheetPreview } from "./SheetPreview";
 import { MatchPanel } from "./MatchPanel";
+import { ProcessingPanel } from "../reports/ProcessingPanel";
 import { QualityReport } from "./QualityReport";
 import { StageTracker } from "./StageTracker";
 import { StorageMeter } from "./UploadsPage";
 
 const POLL_MS = 2000;
-const CHECKED_STAGES = new Set(["mapped", "validated", "confirmed", "processed", "ready"]);
+const CHECKED_STAGES = new Set([
+  "mapped",
+  "validated",
+  "confirmed",
+  "processed",
+  "ready",
+  "failed",
+]);
 
 /** A file the browser is still sending, before the server lists it. */
 type Sending = { key: string; name: string; size: number; progress: number; error: string };
@@ -184,6 +192,15 @@ export function UploadDetail() {
         <StageTracker stage={upload.stage} />
 
         {error ? <Notice tone="error">{error}</Notice> : null}
+
+        {["confirmed", "processed", "ready", "failed"].includes(upload.stage) ? (
+          <ProcessingPanel
+            businessId={business.id}
+            uploadId={upload.id}
+            stage={upload.stage}
+            onStageChange={load}
+          />
+        ) : null}
 
         {checked ? (
           <QualityReport businessId={business.id} uploadId={upload.id} onStageChange={load} />
