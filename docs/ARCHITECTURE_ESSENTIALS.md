@@ -22,7 +22,7 @@ Django 5.2 + Django Ninja API, pandas, Pandera and DuckDB for data, Postgres 16 
 ## Rules that are never broken
 
 1. **Tenant isolation.** Every tenant-owned row has `business_id`. Postgres RLS enforces it; the app's DB role has no `BYPASSRLS`. Storage keys start with `businesses/{business_id}/`. Every endpoint gets a cross-tenant test.
-2. **Never present revenue as profit.** Profit metrics need cost data for at least 95% of revenue; otherwise they are shown as unavailable, with the reason.
+2. **Never present revenue as profit.** Profit metrics need cost data for at least 95% of revenue; otherwise they are shown as unavailable, with the reason. Gross profit is costed sales minus their cost.
 3. **Never silently drop or modify source data.** Problems become `ValidationIssue` rows; records are flagged, not deleted.
 4. **Insights only from real calculations.** No invented causes.
 5. **Errors are reported, never swallowed.** Jobs end in `READY` or `FAILED` with a user-readable reason.
@@ -33,6 +33,8 @@ Django 5.2 + Django Ninja API, pandas, Pandera and DuckDB for data, Postgres 16 
 Browser → Next.js (Vercel) → `/api/*` rewrite → Django API (Render) → Postgres (Neon) / R2. Heavy work is queued to Celery through Redis (Render Key Value) and tracked in `Job` rows the UI polls.
 
 Upload stages: `UPLOADED → INSPECTED → MAPPED → VALIDATED → CONFIRMED → PROCESSED → READY` (or `FAILED`).
+
+Processing (M5): confirm starts a job that cleans the files with the validation engine, runs the module's `process()` into daily `ReportFact` rows of a `ReportRun`, and reports are computed per period at read time by the module's `report()`. Every report carries a coverage line (share of value used, rows left out).
 
 ## Environments
 

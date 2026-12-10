@@ -55,6 +55,7 @@ describe("formatting", () => {
     expect(formatValue(null, "money", "NGN")).toBe("—");
     expect(formatValue(0.125, "change", "NGN")).toBe("+13%");
     expect(formatValue(1234.4, "count", "NGN")).toBe("1,234");
+    expect(formatValue(-0.001, "change", "NGN")).toBe("No change");
   });
 
   it("labels months", () => {

@@ -186,8 +186,11 @@ export function formatValue(
       return short ? shortMoney(value, currency) : fullMoney(value, currency);
     case "percent":
       return percent(value, value < 0.1 && value > 0 ? 1 : 0);
-    case "change":
-      return `${value > 0 ? "+" : ""}${(value * 100).toFixed(0)}%`;
+    case "change": {
+      const rounded = Math.round(value * 100);
+      if (rounded === 0) return "No change";
+      return `${rounded > 0 ? "+" : ""}${rounded}%`;
+    }
     case "count":
       return Math.round(value).toLocaleString("en-GB");
     case "number":

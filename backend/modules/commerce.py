@@ -1003,7 +1003,9 @@ def _outlets(
     totals.pop("", None)
     if query.filters.get("outlet"):
         return Section("outlets", title, "", missing=f"Showing one {w.outlet}.")
-    if ctx.answer("locations") == "one" or len(totals) < 2:
+    # The data wins over the profile: an owner who said "one" but uploads
+    # several outlets still gets the comparison.
+    if len(totals) < 2:
         return Section(
             "outlets",
             title,

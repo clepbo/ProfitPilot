@@ -313,7 +313,7 @@ export function Headline({
   );
   if (!picked.length) return null;
   return (
-    <section aria-label="Key figures" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <section aria-label="Key figures" className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
       {picked.map((m) => (
         <MetricTile key={m.key} metric={m} report={report} large />
       ))}
@@ -345,7 +345,7 @@ function MetricTile({
       ) : (
         <>
           <p
-            className={`${large ? "mt-3 text-3xl" : "mt-2 text-xl"} font-semibold tracking-tight tabular-nums`}
+            className={`${large ? "mt-3 text-2xl sm:text-3xl" : "mt-2 text-xl"} font-semibold tracking-tight tabular-nums`}
             title={formatValue(metric.value, metric.unit, report.currency)}
           >
             {formatValue(metric.value, metric.unit, report.currency, true)}
@@ -413,7 +413,7 @@ function SectionCard({ section, report }: { section: Section; report: Report }) 
       <div className="grid gap-6 px-5 py-5 sm:px-6 lg:grid-cols-5">
         {metrics.length ? (
           <div
-            className={`grid content-start gap-3 sm:grid-cols-2 ${trend ? "lg:col-span-2" : "lg:col-span-5 lg:grid-cols-4"}`}
+            className={`grid grid-cols-2 content-start gap-3 ${trend ? "lg:col-span-2" : "lg:col-span-5 lg:grid-cols-4"}`}
           >
             {metrics.map((m) => (
               <MetricTile key={m.key} metric={m} report={report} />
