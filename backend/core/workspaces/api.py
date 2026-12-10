@@ -11,6 +11,9 @@
     POST   /b/{id}/invitations/{iid}/resend    new link and new expiry (Owner)
     DELETE /b/{id}/invitations/{iid}           revoke (Owner)
     GET    /b/{id}/audit                       activity log (Owner)
+    GET    /onboarding                         industries and their setup questions
+    GET    /b/{id}/profile                     what kind of business it is, its answers
+    PUT    /b/{id}/profile                     set them (Owner)
     GET    /invitations                        open invitations addressed to me
     POST   /invitations/accept                 accept with the emailed token
     POST   /invitations/{iid}/accept           accept from inside the app
@@ -36,6 +39,7 @@ from django.utils import timezone
 from ninja import Router, Status
 from ninja.errors import HttpError
 
+from core import profiles
 from core.accounts import emails, ratelimit
 from core.accounts.schemas import MessageOut
 from core.accounts.security import verified_user
@@ -50,14 +54,22 @@ from core.workspaces.schemas import (
     BusinessIn,
     BusinessOut,
     BusinessPatch,
+    IndustryOut,
     InvitationCreated,
     InvitationOut,
     InviteIn,
     MemberOut,
     MembersOut,
     MyInvitationOut,
+    OnboardingOut,
+    OptionOut,
+    ProfileIn,
+    ProfileOut,
+    QuestionOut,
     RoleIn,
 )
+from modules import base
+from modules.base import ProfileQuestion
 
 router = Router(tags=["workspaces"], auth=verified_user)
 security_log = logging.getLogger("profitpilot.security")
@@ -85,6 +97,8 @@ def _business_out(business: Business, role: str) -> BusinessOut:
         timezone=business.timezone,
         role=role,
         permissions=permissions_of(role),
+        industry=business.industry,
+        onboarded=business.onboarded_at is not None,
     )
 
 
@@ -170,6 +184,92 @@ def update_business(
             data={"fields": sorted(changed)},
         )
     return _business_out(business, m.role)
+
+
+# --- Business profile (onboarding) -------------------------------------------------
+
+
+def _question_out(q: ProfileQuestion) -> QuestionOut:
+    return QuestionOut(
+        key=q.key,
+        label=q.label,
+        help=q.help,
+        type=q.type,
+        options=[OptionOut(value=v, label=label) for v, label in q.options],
+        ask_at=q.ask_at,
+        required=q.required,
+    )
+
+
+def _profile_out(business: Business) -> ProfileOut:
+    industry = base.get_industry(business.industry)
+    return ProfileOut(
+        industry=business.industry,
+        industry_label=industry.label if industry else "",
+        module_key=base.module_for_industry(business.industry).key,
+        answers=profiles.profile_answers(business.industry, business.profile),
+        terms=profiles.terms(business.industry),
+        onboarded=business.onboarded_at is not None,
+        questions=[_question_out(q) for q in profiles.questions(business.industry)],
+    )
+
+
+@router.get("/onboarding", response=OnboardingOut)
+def onboarding(request: HttpRequest) -> OnboardingOut:
+    """Every industry an owner can pick, with the words and questions for
+    it. The same for everyone: no business data."""
+    return OnboardingOut(
+        industries=[
+            IndustryOut(
+                key=i.key,
+                label=i.label,
+                description=i.description,
+                terms=profiles.terms(i.key),
+                questions=[_question_out(q) for q in profiles.questions(i.key)],
+            )
+            for i in base.industries()
+        ]
+    )
+
+
+@router.get("/b/{business_id}/profile", response=ProfileOut)
+@workspace(Perm.VIEW_WORKSPACE)
+def get_profile(request: HttpRequest, business_id: uuid.UUID) -> ProfileOut:
+    return _profile_out(current_membership(request).business)
+
+
+@router.put("/b/{business_id}/profile", response=ProfileOut)
+@workspace(Perm.MANAGE_BUSINESS)
+def set_profile(request: HttpRequest, business_id: uuid.UUID, payload: ProfileIn) -> ProfileOut:
+    """Set what kind of business this is and the answers given. Answers not
+    sent keep their stored value. Uploads already started keep the module
+    they began with; new uploads use the one for the new industry."""
+    m = current_membership(request)
+    try:
+        industry = profiles.clean_industry(payload.industry)
+        answers = profiles.clean_answers(industry, payload.answers)
+    except profiles.ProfileError as exc:
+        raise HttpError(422, str(exc)) from exc
+    business = Business.objects.select_for_update().get(id=m.business_id)
+    before = business.industry
+    business.industry = industry
+    business.profile = {**(business.profile or {}), **answers}
+    fields = ["industry", "profile"]
+    if payload.complete and business.onboarded_at is None:
+        business.onboarded_at = timezone.now()
+        fields.append("onboarded_at")
+    business.save(update_fields=fields)
+    record(
+        Action.PROFILE_UPDATED,
+        actor_id=m.user_id,
+        business_id=business.id,
+        data={
+            "industry": industry,
+            "previous_industry": before,
+            "answered": sorted(answers),
+        },
+    )
+    return _profile_out(business)
 
 
 # --- Members --------------------------------------------------------------------

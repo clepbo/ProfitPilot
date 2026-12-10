@@ -99,6 +99,60 @@ class BusinessOut(Schema):
     timezone: str
     role: str
     permissions: list[str]
+    # What kind of business it is ("" until set) and whether the owner has
+    # finished (or skipped) the setup questions.
+    industry: str = ""
+    onboarded: bool = False
+
+
+# --- Business profile (onboarding) --------------------------------------------
+
+
+class OptionOut(Schema):
+    value: str
+    label: str
+
+
+class QuestionOut(Schema):
+    key: str
+    label: str
+    help: str
+    type: str
+    options: list[OptionOut]
+    ask_at: str
+    required: bool
+
+
+class IndustryOut(Schema):
+    key: str
+    label: str
+    description: str
+    terms: dict[str, str]
+    questions: list[QuestionOut]
+
+
+class OnboardingOut(Schema):
+    industries: list[IndustryOut]
+
+
+class ProfileOut(Schema):
+    industry: str
+    industry_label: str
+    # The module that reads new uploads, e.g. "restaurant" or "general".
+    module_key: str
+    answers: dict[str, Any]
+    terms: dict[str, str]
+    onboarded: bool
+    questions: list[QuestionOut]
+
+
+class ProfileIn(Schema):
+    industry: str = Field(max_length=32)
+    # Answers keyed by question key. Checked against the industry's
+    # questions in core.profiles.clean_answers.
+    answers: dict[str, Any] = Field(default_factory=dict, max_length=40)
+    # True when the owner finishes (or skips) the setup questions.
+    complete: bool = True
 
 
 class MemberOut(Schema):

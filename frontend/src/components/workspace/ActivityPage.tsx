@@ -10,6 +10,7 @@ import { useWorkspace } from "./WorkspaceShell";
 const LABELS: Record<string, string> = {
   "business.created": "Created the business",
   "business.updated": "Changed business settings",
+  "business.profile_updated": "Updated what kind of business this is",
   "invitation.created": "Sent an invitation",
   "invitation.resent": "Resent an invitation",
   "invitation.revoked": "Cancelled an invitation",

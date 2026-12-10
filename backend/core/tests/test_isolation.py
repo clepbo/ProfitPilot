@@ -22,6 +22,7 @@ NON_WORKSPACE = {
     "/api/health",
     "/api/health/ready",
     "/api/businesses",
+    "/api/onboarding",
     "/api/invitations",
     "/api/invitations/accept",
     "/api/invitations/{invitation_id}/accept",
@@ -40,6 +41,8 @@ BODY = {
     "size": 10,
     "sheets": [],
     "exclude_error_rows": True,
+    "industry": "retail",
+    "answers": {},
 }
 
 
@@ -141,7 +144,7 @@ def test_other_business_data_is_unchanged_and_unlisted(two_businesses: dict[str,
     assert call(t["a_client"], "GET", f"/b/{t['a']['id']}").json()["name"] == "Alpha"
     assert [b["name"] for b in call(t["b_client"], "GET", "/businesses").json()] == ["Bravo"]
     b_audit = call(t["b_client"], "GET", f"/b/{t['b']['id']}/audit").json()
-    assert [e["action"] for e in b_audit] == ["business.created"]
+    assert [e["action"] for e in b_audit] == ["business.profile_updated", "business.created"]
     a_uploads = call(t["a_client"], "GET", f"/b/{t['a']['id']}/uploads").json()["uploads"]
     assert [len(u["files"]) for u in a_uploads] == [1]
     assert call(t["b_client"], "GET", f"/b/{t['b']['id']}/uploads").json()["uploads"] == []
