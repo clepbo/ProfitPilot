@@ -218,6 +218,9 @@ export const DotsIcon = (p: IconProps) => (
     <circle cx="5" cy="12" r="1.25" />
     <circle cx="12" cy="12" r="1.25" />
     <circle cx="19" cy="12" r="1.25" />
+  </Svg>
+);
+
 export const ChevronLeftIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="m15 18-6-6 6-6" />
