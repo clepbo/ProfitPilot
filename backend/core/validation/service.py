@@ -12,6 +12,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from core import profiles
 from core.models import (
     DataUpload,
     Job,
@@ -23,7 +24,6 @@ from core.models import (
 from core.uploads.service import STALE_JOB_MINUTES, UploadError, run_in_thread
 from core.validation import ai_match, mapping
 from core.workspaces.audit import record
-from modules import base
 from modules.base import IndustryModule
 
 logger = logging.getLogger("profitpilot.validation")
@@ -44,7 +44,9 @@ def run_target(run_id: uuid.UUID) -> str:
 
 
 def module_of(upload: DataUpload) -> IndustryModule:
-    return base.get(upload.module_key)
+    """The upload's module, adjusted to the business's profile answers."""
+    business = upload.business
+    return profiles.profiled(upload.module_key, business.industry, business.profile)
 
 
 def current_files(upload: DataUpload) -> list[SourceFile]:

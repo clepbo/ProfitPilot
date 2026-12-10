@@ -153,3 +153,70 @@ export const FileIcon = (p: IconProps) => (
     <path d="M9 13h6M9 17h4" />
   </Svg>
 );
+
+export const ArrowLeftIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M19 12H5" />
+    <path d="m11 6-6 6 6 6" />
+  </Svg>
+);
+
+// Industry pictures for the onboarding picker (Industry.icon on the API).
+
+export const FoodIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M7 3v8" />
+    <path d="M4.5 3v4.5a2.5 2.5 0 0 0 5 0V3" />
+    <path d="M7 11v10" />
+    <path d="M17 21V3c-2.2 1.3-3.5 3.8-3.5 7v3.5H17" />
+  </Svg>
+);
+
+export const ShopIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M5 8h14l-1 12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 8Z" />
+    <path d="M9 10V6.5a3 3 0 0 1 6 0V10" />
+  </Svg>
+);
+
+export const TruckIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M2.5 6h11v10h-11z" />
+    <path d="M13.5 9.5h4l3 3.5v3h-7" />
+    <circle cx="6.5" cy="17.5" r="1.75" />
+    <circle cx="17" cy="17.5" r="1.75" />
+  </Svg>
+);
+
+export const ToolsIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5Z" />
+    <path d="M14.5 6.5 17 4l3 3-2.5 2.5" />
+    <path d="m4 4 6 6" />
+    <path d="M3 7 7 3" />
+  </Svg>
+);
+
+export const BedIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3 19V6" />
+    <path d="M3 15h18v4" />
+    <path d="M21 15v-3a3 3 0 0 0-3-3h-7v6" />
+    <circle cx="7" cy="11" r="1.75" />
+  </Svg>
+);
+
+export const FactoryIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3 21V10l5 3V10l5 3V5h3l1 8h4v8H3Z" />
+    <path d="M7 17h2M12 17h2M17 17h1" />
+  </Svg>
+);
+
+export const DotsIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="5" cy="12" r="1.25" />
+    <circle cx="12" cy="12" r="1.25" />
+    <circle cx="19" cy="12" r="1.25" />
+  </Svg>
+);

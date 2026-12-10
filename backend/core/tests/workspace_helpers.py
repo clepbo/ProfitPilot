@@ -15,7 +15,11 @@ def call(client: Client, method: str, path: str, data: dict[str, Any] | None = N
     return fn(f"/api{path}", data or {}, content_type="application/json")
 
 
-def create_business(client: Client, name: str = "Acme Ltd") -> dict[str, Any]:
+def create_business(
+    client: Client, name: str = "Acme Ltd", industry: str | None = "restaurant"
+) -> dict[str, Any]:
+    """A new business. Unless `industry` is None it has been through
+    onboarding as a multi-outlet restaurant, the module the fixtures test."""
     response = call(
         client,
         "POST",
@@ -24,6 +28,15 @@ def create_business(client: Client, name: str = "Acme Ltd") -> dict[str, Any]:
     )
     assert response.status_code == 201, response.content
     data: dict[str, Any] = response.json()
+    if industry is not None:
+        profile = call(
+            client,
+            "PUT",
+            f"/b/{data['id']}/profile",
+            {"industry": industry, "answers": {"locations": "few"}},
+        )
+        assert profile.status_code == 200, profile.content
+        data.update(industry=industry, onboarded=True)
     return data
 
 

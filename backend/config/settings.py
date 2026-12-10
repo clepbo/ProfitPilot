@@ -70,6 +70,7 @@ INSTALLED_APPS = [
     "core",
     # Layer B: industry modules
     "modules.restaurant",
+    "modules.general",
 ]
 
 MIDDLEWARE = [

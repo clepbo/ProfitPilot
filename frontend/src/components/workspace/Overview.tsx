@@ -4,7 +4,14 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { roleLabel, uploads, type DataUpload } from "@/lib/api";
 import { CheckItem, Notice } from "../auth/ui";
-import { ArrowRightIcon, ChartIcon, FileIcon, ReportIcon, UsersIcon } from "../ui/icons";
+import {
+  ArrowRightIcon,
+  BuildingIcon,
+  ChartIcon,
+  FileIcon,
+  ReportIcon,
+  UsersIcon,
+} from "../ui/icons";
 import { DropZone } from "../uploads/DropZone";
 import { useStartUpload } from "../uploads/UploadsPage";
 import { PageHeader, Panel } from "../ui/PageHeader";
@@ -47,6 +54,9 @@ export function Overview() {
   // Until reports exist, an upload counts as done once it's confirmed.
   const done = list?.some((u) => ["confirmed", "processed", "ready"].includes(u.stage)) ?? false;
   const unfinished = list?.find((u) => !["confirmed", "processed", "ready"].includes(u.stage));
+  // Owners say what kind of business this is before the first upload, so
+  // files are read the right way. Skipping counts as done.
+  const needsSetup = !business.onboarded && can("manage_business") && !done;
 
   return (
     <div>
@@ -67,7 +77,9 @@ export function Overview() {
         }
       />
 
-      {canUpload && list && !done ? (
+      {needsSetup ? (
+        <SetupPrompt businessId={business.id} businessName={business.name} />
+      ) : canUpload && list && !done ? (
         <FirstUpload businessName={business.name} unfinished={unfinished} base={base} />
       ) : null}
       {!canUpload ? (
@@ -177,6 +189,31 @@ export function Overview() {
         Figures are calculated only from data you upload. Revenue is never shown as profit.
       </p>
     </div>
+  );
+}
+
+/** Before anything else: what kind of business this is (a few taps). */
+function SetupPrompt({ businessId, businessName }: { businessId: string; businessName: string }) {
+  return (
+    <section className="card mb-6 flex flex-wrap items-center gap-5 p-6 sm:p-8">
+      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">
+        <BuildingIcon width={24} height={24} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <h2 className="text-xl font-semibold tracking-tight">Tell us about {businessName}</h2>
+        <p className="mt-1 max-w-xl text-fg-muted">
+          Four quick taps about what you sell and how. Then we know how to read your files.
+        </p>
+      </div>
+      <div className="flex flex-col items-end gap-2">
+        <Link href={`/welcome/${businessId}`} className="btn btn-primary min-h-11 px-5">
+          Start <ArrowRightIcon width={16} height={16} />
+        </Link>
+        <Link href={`/b/${businessId}/data`} className="link text-sm">
+          Upload a file instead
+        </Link>
+      </div>
+    </section>
   );
 }
 

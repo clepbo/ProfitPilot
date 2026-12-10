@@ -146,13 +146,14 @@ export function AppHome() {
 
       <Panel
         title={state.businesses.length > 0 ? "Add another business" : "Create your business"}
-        description="You become its owner and can invite your team."
+        description="Start with its name. Next, a few taps about how it runs."
       >
         <div className="max-w-md">
           <BusinessForm
             submitLabel="Create business"
             onSubmit={workspaces.create}
-            onSaved={(biz) => router.push(`/b/${biz.id}`)}
+            compact
+            onSaved={(biz) => router.push(`/welcome/${biz.id}`)}
           />
         </div>
       </Panel>

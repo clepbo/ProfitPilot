@@ -17,6 +17,7 @@ class Action:
     LOGOUT = "auth.logout"
     BUSINESS_CREATED = "business.created"
     BUSINESS_UPDATED = "business.updated"
+    PROFILE_UPDATED = "business.profile_updated"
     INVITATION_CREATED = "invitation.created"
     INVITATION_RESENT = "invitation.resent"
     INVITATION_REVOKED = "invitation.revoked"

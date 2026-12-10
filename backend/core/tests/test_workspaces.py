@@ -379,7 +379,12 @@ def test_membership_changes_are_audited() -> None:
     bid = business["id"]
     invite_and_join(owner_client, bid, "a@example.com", "viewer")
     actions = [e["action"] for e in call(owner_client, "GET", f"/b/{bid}/audit").json()]
-    assert actions == ["invitation.accepted", "invitation.created", "business.created"]
+    assert actions == [
+        "invitation.accepted",
+        "invitation.created",
+        "business.profile_updated",
+        "business.created",
+    ]
 
 
 def test_sign_in_is_audited_for_the_account() -> None:

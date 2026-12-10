@@ -13,6 +13,8 @@ A multi-tenant business intelligence platform: a business uploads Excel/CSV oper
 | A. Shared platform | `backend/core/`, `frontend/` | **No.** Never import a module or mention restaurants here. |
 | B. Industry modules | `backend/modules/<key>/` | Yes, its own industry only. Implements `modules.base.IndustryModule`. |
 
+A business's industry (picked at onboarding, `Business.industry`) chooses its module; anything without its own module uses `modules/general`. Read profile answers only through `core.profiles.profile_answers()`.
+
 ## Stack
 
 Django 5.2 + Django Ninja API, pandas, Pandera and DuckDB for data, Postgres 16 with row-level security, Celery + Redis for jobs, S3-compatible storage, Next.js + TypeScript + Tailwind + ECharts frontend. Docker everywhere.

@@ -134,6 +134,14 @@ class Business(models.Model):
     # Plain id rather than a foreign key: the row must survive the creator
     # leaving or deleting their account.
     created_by_id = models.UUIDField(null=True, blank=True)
+    # What kind of business this is (an industry key from the module
+    # registry, e.g. "restaurant", "retail"); blank until onboarding. It picks
+    # the industry module that reads the business's data.
+    industry = models.CharField(max_length=32, blank=True, default="")
+    # Answers to the onboarding and module questions, keyed by question key.
+    # Read through core.profiles.profile_answers(), which fills in defaults.
+    profile = models.JSONField(default=dict, blank=True)
+    onboarded_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name_plural = "businesses"

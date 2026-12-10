@@ -123,7 +123,7 @@ async function readJson(response: Response): Promise<unknown> {
 
 export async function apiRequest<T>(
   path: string,
-  options: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {},
+  options: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown } = {},
   fetchImpl: typeof fetch = fetch,
 ): Promise<ApiResult<T>> {
   const method = options.method ?? "GET";
@@ -240,6 +240,55 @@ export type Business = {
   timezone: string;
   role: Role;
   permissions: string[];
+  /** What kind of business it is ("" until set at onboarding). */
+  industry: string;
+  /** The owner finished (or skipped) the setup questions. */
+  onboarded: boolean;
+};
+
+// --- Business profile (onboarding) -------------------------------------------------
+
+export type QuestionOption = { value: string; label: string };
+
+export type ProfileQuestion = {
+  key: string;
+  label: string;
+  help: string;
+  type: "choice" | "multi" | "number" | "boolean" | "text";
+  options: QuestionOption[];
+  ask_at: "onboarding" | "later";
+  required: boolean;
+};
+
+/** The words the app uses for a business: item(s), location(s). */
+export type Terms = Record<"item" | "items" | "location" | "locations", string>;
+
+export type IndustryChoice = {
+  key: string;
+  label: string;
+  description: string;
+  /** A generic picture: food, shop, truck, tools, bed, factory or other. */
+  icon: string;
+  terms: Terms;
+  questions: ProfileQuestion[];
+};
+
+export type AnswerValue = string | string[] | number | boolean | null;
+
+export type BusinessProfile = {
+  industry: string;
+  industry_label: string;
+  module_key: string;
+  answers: Record<string, AnswerValue>;
+  terms: Terms;
+  onboarded: boolean;
+  questions: ProfileQuestion[];
+};
+
+export type ProfileFields = {
+  industry: string;
+  answers?: Record<string, AnswerValue>;
+  complete?: boolean;
 };
 
 export type Member = {
@@ -321,6 +370,10 @@ export const workspaces = {
   revokeInvite: (id: string, invitationId: number) =>
     apiRequest<null>(b(id, `/invitations/${invitationId}`), { method: "DELETE" }),
   audit: (id: string) => apiRequest<AuditEvent[]>(b(id, "/audit")),
+  onboarding: () => apiRequest<{ industries: IndustryChoice[] }>("/api/onboarding"),
+  profile: (id: string) => apiRequest<BusinessProfile>(b(id, "/profile")),
+  saveProfile: (id: string, body: ProfileFields) =>
+    apiRequest<BusinessProfile>(b(id, "/profile"), { method: "PUT", body }),
   myInvitations: () => apiRequest<MyInvitation[]>("/api/invitations"),
   acceptToken: (token: string) =>
     apiRequest<Business>("/api/invitations/accept", { method: "POST", body: { token } }),
