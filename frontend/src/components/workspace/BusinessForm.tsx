@@ -27,6 +27,31 @@ function timeZones(): string[] {
   }
 }
 
+// The usual currency for common time zones, to pre-fill a new business.
+const ZONE_CURRENCY: Record<string, string> = {
+  "Africa/Lagos": "NGN",
+  "Africa/Accra": "GHS",
+  "Africa/Nairobi": "KES",
+  "Africa/Johannesburg": "ZAR",
+  "Africa/Cairo": "EGP",
+  "Europe/London": "GBP",
+  "Asia/Dubai": "AED",
+  "Asia/Kolkata": "INR",
+  "Asia/Calcutta": "INR",
+  "America/Toronto": "CAD",
+  "America/Vancouver": "CAD",
+};
+const EURO_ZONES =
+  /^Europe\/(Amsterdam|Athens|Berlin|Brussels|Dublin|Helsinki|Lisbon|Luxembourg|Madrid|Paris|Rome|Vienna|Bratislava|Ljubljana|Tallinn|Riga|Vilnius|Valletta|Zagreb)$/;
+
+export function guessCurrency(zone: string): string {
+  if (ZONE_CURRENCY[zone]) return ZONE_CURRENCY[zone];
+  if (EURO_ZONES.test(zone)) return "EUR";
+  if (/^America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Anchorage|Detroit)$/.test(zone))
+    return "USD";
+  return "NGN";
+}
+
 export function browserTimeZone(): string {
   try {
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -43,18 +68,25 @@ export function BusinessForm({
   onSubmit,
   onSaved,
   disabled = false,
+  compact = false,
 }: {
   initial?: Partial<BusinessFields>;
   submitLabel: string;
   onSubmit: (fields: BusinessFields) => Promise<ApiResult<Business>>;
   onSaved: (business: Business) => void;
   disabled?: boolean;
+  /** New business: ask only for the name; currency and time zone are
+   * guessed from the device and shown with a "Change" link. */
+  compact?: boolean;
 }) {
   const zones = useMemo(() => timeZones(), []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const defaultZone = initial?.timezone ?? browserTimeZone();
+  const zone = zones.includes(defaultZone) ? defaultZone : "UTC";
+  const defaultCurrency = initial?.currency ?? guessCurrency(zone);
+  const [showMore, setShowMore] = useState(!compact);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -86,36 +118,47 @@ export function BusinessForm({
           maxLength={120}
           defaultValue={initial?.name ?? ""}
         />
-        <Field
-          label="Currency"
-          name="currency"
-          required
-          minLength={3}
-          maxLength={3}
-          list="currency-options"
-          defaultValue={initial?.currency ?? "NGN"}
-          hint="Three-letter code, such as NGN, GBP or USD. Reports show money in this currency."
-        />
-        <datalist id="currency-options">
-          {COMMON_CURRENCIES.map((c) => (
-            <option key={c} value={c} />
-          ))}
-        </datalist>
-        <label className="flex flex-col gap-1.5">
-          <span className="label">Time zone</span>
-          <select
-            name="timezone"
-            defaultValue={zones.includes(defaultZone) ? defaultZone : "UTC"}
-            className="input"
-          >
-            {zones.map((z) => (
-              <option key={z} value={z}>
-                {z}
-              </option>
-            ))}
-          </select>
-          <span className="hint">Dates in your uploads are read in this time zone.</span>
-        </label>
+        {showMore ? null : (
+          <p className="text-sm text-fg-muted">
+            Money in <span className="font-medium text-fg">{defaultCurrency}</span>, dates in{" "}
+            <span className="font-medium text-fg">{zone.replace(/_/g, " ")}</span> time.{" "}
+            <button type="button" className="link" onClick={() => setShowMore(true)}>
+              Change
+            </button>
+            <input type="hidden" name="currency" value={defaultCurrency} />
+            <input type="hidden" name="timezone" value={zone} />
+          </p>
+        )}
+        {showMore ? (
+          <>
+            <Field
+              label="Currency"
+              name="currency"
+              required
+              minLength={3}
+              maxLength={3}
+              list="currency-options"
+              defaultValue={defaultCurrency}
+              hint="Three-letter code, such as NGN, GBP or USD. Reports show money in this currency."
+            />
+            <datalist id="currency-options">
+              {COMMON_CURRENCIES.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+            <label className="flex flex-col gap-1.5">
+              <span className="label">Time zone</span>
+              <select name="timezone" defaultValue={zone} className="input">
+                {zones.map((z) => (
+                  <option key={z} value={z}>
+                    {z}
+                  </option>
+                ))}
+              </select>
+              <span className="hint">Dates in your uploads are read in this time zone.</span>
+            </label>
+          </>
+        ) : null}
         {disabled ? null : (
           <SubmitButton busy={busy} full={false}>
             {submitLabel}

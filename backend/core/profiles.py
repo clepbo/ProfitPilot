@@ -152,7 +152,11 @@ def _clean_value(q: ProfileQuestion, value: Any) -> Any:
             raise ProfileError(f"Choose an answer for: {q.label}")
         return value
     if q.type == "multi":
-        if not isinstance(value, list | tuple) or any(v not in allowed for v in value):
+        if (
+            not isinstance(value, list | tuple)
+            or len(value) > len(allowed)
+            or any(not isinstance(v, str) or v not in allowed for v in value)
+        ):
             raise ProfileError(f"Choose from the listed answers for: {q.label}")
         return [v for v in allowed if v in value]
     if q.type == "boolean":
