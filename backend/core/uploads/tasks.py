@@ -21,12 +21,11 @@ from celery import shared_task
 from defusedxml import DefusedXmlException
 from django.utils import timezone
 
-from core import storage
+from core import profiles, storage
 from core.models import DataUpload, Job, SourceFile
 from core.uploads import detect, inspect, safety, service
 from core.workspaces import tenancy
 from core.workspaces.audit import record
-from modules import base
 
 logger = logging.getLogger("profitpilot.uploads")
 
@@ -75,12 +74,9 @@ def inspect_source_file(business_id: str, file_id: str, job_id: str) -> str:
             step="Downloading the file",
         )
         SourceFile.objects.filter(id=fid).update(status=SourceFile.Status.INSPECTING)
-        kind, key, name, module_key = (
-            file.kind,
-            file.storage_key,
-            file.original_name,
-            (file.upload.module_key),
-        )
+        kind, key, name = file.kind, file.storage_key, file.original_name
+        business = file.upload.business
+        module = profiles.profiled(file.upload.module_key, business.industry, business.profile)
 
     def progress(percent: int, step: str) -> None:
         _update_job(bid, jid, progress=min(percent, 99), step=step[:200])
@@ -98,7 +94,7 @@ def inspect_source_file(business_id: str, file_id: str, job_id: str) -> str:
             else:
                 result = inspect.inspect_csv(path, Path(name).stem or "Data", progress)
         progress(95, "Matching sheets to tables")
-        detect.annotate(base.get(module_key), result)
+        detect.annotate(module, result)
     except safety.UnsafeFile as exc:
         _finish_rejected(bid, fid, jid, str(exc))
         return "rejected"

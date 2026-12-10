@@ -1,6 +1,6 @@
 """The contract every industry module implements, and the registry."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol, runtime_checkable
 
 # How a field's values are read and checked during validation (M4):
@@ -62,9 +62,72 @@ class TableSpec:
     # Fields to check the left-out value per slice (an outlet, a month for
     # dates), so problems bunched in one place aren't hidden by a small total.
     slices: tuple[str, ...] = ()
+    # This table lists the business's locations (outlets, shops, branches).
+    # Fields that reference it are relaxed for single-location businesses.
+    locations: bool = False
 
     def get_field(self, key: str) -> FieldSpec | None:
         return next((f for f in self.fields if f.key == key), None)
+
+
+# --- Business profile (onboarding) ---------------------------------------------
+#
+# When a business is created the owner says what kind of business it is and
+# answers a few plain questions about how it runs. The industry picks the
+# module that reads its data; the answers are stored on Business.profile and
+# read through core.profiles.profile_answers(), which fills in defaults.
+
+QuestionType = Literal["choice", "multi", "number", "boolean", "text"]
+AskAt = Literal["onboarding", "later"]
+
+
+@dataclass(frozen=True)
+class ProfileQuestion:
+    """One question about how a business operates. `ask_at="onboarding"`
+    questions are shown while setting up; "later" ones keep their default
+    until the data shows they matter (or the owner opens settings)."""
+
+    key: str
+    label: str
+    help: str = ""
+    type: QuestionType = "choice"
+    options: tuple[tuple[str, str], ...] = ()
+    default: str | float | bool | tuple[str, ...] | None = None
+    required: bool = False
+    ask_at: AskAt = "later"
+
+    def __post_init__(self) -> None:
+        if self.type in ("choice", "multi") and not self.options:
+            raise ValueError(f"Question {self.key!r} needs options")
+
+
+@dataclass(frozen=True)
+class Industry:
+    """An industry an owner can pick during onboarding. Several industries
+    can share one module (cafés and bars both use the restaurant module).
+    `options` narrow or relabel the platform questions for this industry:
+    {"channels": (("in_person", "Dine-in"), ...)}."""
+
+    key: str
+    label: str
+    description: str
+    module_key: str
+    # Words the interface uses for this business: an "item" is a menu item,
+    # a product or a service; a "location" is an outlet, a shop or a branch.
+    terms: tuple[tuple[str, str], ...] = ()
+    options: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
+    order: int = 100
+    # A generic picture for the picker: food, shop, truck, tools, bed,
+    # factory or other. The interface maps it to an icon.
+    icon: str = "other"
+
+
+DEFAULT_TERMS: dict[str, str] = {
+    "item": "product",
+    "items": "products",
+    "location": "location",
+    "locations": "locations",
+}
 
 
 @runtime_checkable
@@ -91,6 +154,9 @@ class IndustryModule(Protocol):
         ...
 
 
+# The module every industry without its own module uses.
+FALLBACK_MODULE = "general"
+
 _registry: dict[str, IndustryModule] = {}
 
 
@@ -109,3 +175,88 @@ def get(key: str) -> IndustryModule:
 
 def all_modules() -> list[IndustryModule]:
     return sorted(_registry.values(), key=lambda m: m.key)
+
+
+def module_industries(module: IndustryModule) -> tuple[Industry, ...]:
+    return tuple(getattr(module, "industries", ()) or ())
+
+
+def module_questions(module: IndustryModule) -> tuple[ProfileQuestion, ...]:
+    """The module's own profile questions (optional hook)."""
+    hook = getattr(module, "profile_questions", None)
+    return tuple(hook()) if callable(hook) else ()
+
+
+def industries() -> list[Industry]:
+    """Every industry an owner can pick, in display order."""
+    found = [i for m in _registry.values() for i in module_industries(m)]
+    return sorted(found, key=lambda i: (i.order, i.label))
+
+
+def get_industry(key: str) -> Industry | None:
+    return next((i for i in industries() if i.key == key), None)
+
+
+def module_for_industry(key: str) -> IndustryModule:
+    """The module that reads data for an industry. Unknown or blank
+    industries use the general module, so any business can upload."""
+    industry = get_industry(key)
+    if industry is not None and industry.module_key in _registry:
+        return _registry[industry.module_key]
+    if FALLBACK_MODULE in _registry:
+        return _registry[FALLBACK_MODULE]
+    return all_modules()[0]
+
+
+SINGLE_LOCATION_NOTE = "have no location and are counted at your one location"
+
+
+def adapt_tables(
+    tables: tuple[TableSpec, ...], answers: dict[str, object]
+) -> tuple[TableSpec, ...]:
+    """The tables as they apply to one business. A single-location business
+    doesn't need a location column, so location references stop being
+    required and blanks are counted at its one location."""
+    if answers.get("locations") != "one":
+        return tables
+    location_tables = {t.key for t in tables if t.locations}
+    if not location_tables:
+        return tables
+
+    def relax(spec: FieldSpec) -> FieldSpec:
+        if spec.references.partition(".")[0] not in location_tables:
+            return spec
+        return replace(spec, required=False, blank_note=spec.blank_note or SINGLE_LOCATION_NOTE)
+
+    return tuple(
+        t if t.locations else replace(t, fields=tuple(relax(f) for f in t.fields)) for t in tables
+    )
+
+
+@dataclass(frozen=True)
+class ProfiledModule:
+    """A module seen through one business's profile answers. It implements
+    IndustryModule, so platform code uses it like the module itself; every
+    other attribute (processing hooks, questions) passes through."""
+
+    module: IndustryModule
+    answers: tuple[tuple[str, object], ...]
+    industry: str = ""
+
+    @property
+    def key(self) -> str:
+        return self.module.key
+
+    @property
+    def name(self) -> str:
+        return self.module.name
+
+    @property
+    def version(self) -> str:
+        return self.module.version
+
+    def dataset_tables(self) -> tuple[TableSpec, ...]:
+        return adapt_tables(self.module.dataset_tables(), dict(self.answers))
+
+    def __getattr__(self, attr: str) -> object:
+        return getattr(self.module, attr)

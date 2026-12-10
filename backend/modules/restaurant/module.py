@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from modules.base import FieldSpec, TableSpec
+from modules.base import FieldSpec, Industry, TableSpec
 
 
 def f(key: str, label: str, *synonyms: str, **spec: Any) -> FieldSpec:
@@ -43,6 +43,7 @@ TABLES: tuple[TableSpec, ...] = (
             f("opened_date", "Opened date", "open_date", "opening_date", type="date"),
         ),
         unique=("outlet_id",),
+        locations=True,
     ),
     TableSpec(
         "products",
@@ -465,11 +466,52 @@ TABLES: tuple[TableSpec, ...] = (
 )
 
 
+INDUSTRIES: tuple[Industry, ...] = (
+    Industry(
+        "restaurant",
+        "Restaurant, café or food",
+        "Restaurant, café, bar, fast food, catering",
+        "restaurant",
+        terms=(
+            ("item", "menu item"),
+            ("items", "menu items"),
+            ("location", "outlet"),
+            ("locations", "outlets"),
+        ),
+        options=(
+            (
+                "channels",
+                (
+                    ("in_person", "Dine-in"),
+                    ("delivery", "Takeaway or delivery"),
+                    ("online", "Online orders"),
+                    ("b2b", "Catering and events"),
+                ),
+            ),
+            (
+                "cost_types",
+                (
+                    ("stock", "Ingredients"),
+                    ("staff", "Staff"),
+                    ("rent", "Rent"),
+                    ("utilities", "Gas and power"),
+                    ("delivery", "Delivery"),
+                    ("marketing", "Marketing"),
+                ),
+            ),
+        ),
+        order=10,
+        icon="food",
+    ),
+)
+
+
 @dataclass(frozen=True)
 class RestaurantModule:
     key: str = "restaurant"
     name: str = "Restaurant Intelligence"
     version: str = "0.2.0"
+    industries: tuple[Industry, ...] = INDUSTRIES
 
     def dataset_tables(self) -> tuple[TableSpec, ...]:
         return TABLES

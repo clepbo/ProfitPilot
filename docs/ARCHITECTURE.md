@@ -121,6 +121,16 @@ How the platform uses it:
 
 Adding the HR or Retail module later = a new package implementing the contract, plus its result tables. No changes to auth, upload, jobs, exports or admin.
 
+### Business profile and industries (onboarding)
+
+ProfitPilot is for businesses in general. When a business is created, the owner picks **what kind of business it is** and answers a few plain questions about how it runs. Those answers decide how its data is read.
+
+- **Industries come from modules.** Each module lists the industries it serves (`Industry(key, label, description, module_key, terms, options)`). Restaurant, café and bar businesses use `restaurant`. Every other industry (shop, wholesale, services, hotel, making goods, something else) uses the generic **`general`** module, which reads sales, products or services, expenses and optional locations. `modules.base.module_for_industry()` falls back to `general` for blank or unknown industries, so any business can upload.
+- **Stored on the business:** `Business.industry` (industry key, blank until set), `Business.profile` (answers keyed by question key) and `Business.onboarded_at`. Answers are checked against the industry's questions on save (`core.profiles.clean_answers`). Always read them through `core.profiles.profile_answers()`, which fills in defaults and ignores stale values.
+- **Questions:** the platform asks every business three (`locations`: one/few/many, `channels`: in_person/delivery/online/b2b, `cost_types`: stock/staff/rent/utilities/delivery/marketing). An industry can reword their options, and a module can add its own via the optional `profile_questions()` hook (`ProfileQuestion`, `ask_at="onboarding"|"later"`). "Later" questions keep their defaults until the data shows they matter, which keeps onboarding to a few taps.
+- **What the answers change:** new uploads use the industry's module (`DataUpload.module_key`; earlier uploads keep theirs). The module is seen through the profile (`core.profiles.profiled()` -> `modules.base.ProfiledModule`). For example, a single-location business doesn't need a location column (fields referencing a `TableSpec(locations=True)` table stop being required). AI column matching is told the industry and answers. The interface uses the industry's words (`terms`: "menu items", "shops"). The analytics engine reads the same answers (for example, no per-location reports with one location, and which costs to expect for the profit guard).
+- **API:** `GET /api/onboarding` (industries with their words and questions), `GET/PUT /api/b/{id}/profile` (Owner to change). Changes are audited (`business.profile_updated`). Businesses created before onboarding were set to `restaurant` by migration 0010 and are asked to confirm.
+
 ---
 
 ## 4. Background processing of uploads

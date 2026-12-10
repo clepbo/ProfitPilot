@@ -29,7 +29,7 @@ from ninja.errors import HttpError
 
 from core.accounts import ratelimit
 from core.accounts.security import verified_user
-from core.models import DataUpload, Job, SourceFile, User
+from core.models import Business, DataUpload, Job, SourceFile, User
 from core.uploads import quota, service
 from core.uploads.schemas import (
     FileOut,
@@ -44,7 +44,7 @@ from core.uploads.schemas import (
     UploadListOut,
     UploadOut,
 )
-from core.workspaces.access import workspace
+from core.workspaces.access import current_membership, workspace
 from core.workspaces.permissions import Perm
 from modules import base
 
@@ -170,14 +170,13 @@ def _file(upload: DataUpload, file_id: uuid.UUID, *, lock: bool = False) -> Sour
     return file
 
 
-def _module_key() -> str:
-    """The industry module new uploads are for. Per-business activation
-    comes with platform administration (M8); until then the first
-    registered module is used."""
-    modules = base.all_modules()
-    if not modules:
-        raise HttpError(503, "No industry module is available.")
-    return modules[0].key
+def _module_key(business: Business) -> str:
+    """The industry module new uploads are for: the one the business's
+    industry uses (onboarding), or the general module when it isn't set."""
+    try:
+        return base.module_for_industry(business.industry).key
+    except IndexError as exc:
+        raise HttpError(503, "No industry module is available.") from exc
 
 
 def _raise(exc: service.UploadError) -> NoReturn:
@@ -202,7 +201,9 @@ def _detail_out(upload: DataUpload) -> UploadDetailOut:
 def create_upload(request: HttpRequest, business_id: uuid.UUID) -> Status[UploadDetailOut]:
     user = _user(request)
     ratelimit.hit(UPLOADS_PER_USER, str(user.pk))
-    upload = service.create_upload(business_id, user.pk, _module_key())
+    upload = service.create_upload(
+        business_id, user.pk, _module_key(current_membership(request).business)
+    )
     return Status(201, _detail_out(upload))
 
 
