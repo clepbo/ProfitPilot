@@ -147,7 +147,7 @@ UPLOADED → INSPECTED → MAPPED → VALIDATED → CONFIRMED → PROCESSED → 
 3. **Map** (user). Guided mapping screen; user confirms sheet→table and column→field.
 4. **Validate** (heavy queue). Apply mapping, run Pandera + module checks. Every problem becomes a `ValidationIssue(row_ref, field, severity, code, message, suggestion)`. Rows are tagged valid / warning / error; **nothing is deleted or modified in the source**. Produces the data-quality summary (received, valid, warnings, needing correction, unmatched fields, recommended fixes).
 5. **Confirm** (user). User accepts warnings or uploads corrected files.
-6. **Process** (heavy queue). Cleaned tables are written as an immutable **Parquet snapshot** (`DatasetVersion`). The module's `process()` runs over it (DuckDB/pandas) and writes result tables. A `ReportRun` records dataset version, module version, mapping, parameters and row counts, which gives traceability for "how was this number calculated".
+6. **Process** (heavy queue). The confirmed files are cleaned again with the validation engine and recorded as an immutable `DatasetVersion` (file checksums, mapping, decisions, row counts). The module's `process()` turns the clean rows into daily facts. A `ReportRun` records dataset version, module version, parameters and coverage, which gives traceability for "how was this number calculated". See "How it is built (M5)".
 7. **Ready.** Dashboard available; the `ReportRun` appears in report history.
 
 Reliability: tasks are idempotent (keyed by job id), have time limits and limited retries, and any exception sets `FAILED` with a user-readable message plus a stack trace visible only to platform admins. The admin interface lists jobs across businesses for monitoring.
@@ -185,7 +185,21 @@ Code: `backend/core/validation/` (industry-neutral), models `SavedMapping`, `Val
 - **Who and audit.** All endpoints need `Perm.MANAGE_DATASETS`. Mapping confirmations and re-checks are rate-limited (validation reads whole files). Audit: `upload.mapping_confirmed`, `upload.validated` (counts), `upload.confirmed` (counts, exclusion).
 - **For M5.** Processing works from the confirmed run's mapping and the same engine, so the rows excluded and the parsed values (e.g. "₦350,000" → 350000) match what the person saw. Count exact duplicates once. Apply `ValidationRun.decisions` (merge the chosen category spellings) before calculating, and show reports' readers how many rows were left out and whether that was automatic (`decisions.auto`).
 
-Saved datasets: each new period's upload creates a new `DatasetVersion`; reports can combine versions for period comparisons. **[Assumption]** For MVP, a new upload for the same business appends or replaces by date range; exact merge rules to be agreed.
+### How it is built (M5: processing and the profit engine)
+
+Code: `backend/core/processing/` (industry-neutral), `backend/modules/processing.py` (the contract), `backend/modules/commerce.py` (shared sales/profit maths for any business that sells things), `backend/modules/restaurant/` and `backend/modules/general/`; models `DatasetVersion`, `ReportRun`, `ReportFact`; UI in `frontend/src/components/reports/` (`/b/{id}/reports`, Overview summary, processing card on the upload page).
+
+- **Start.** Confirming an upload (by hand or automatically) starts processing: stage `processed`, one `process_upload` job. Files are locked only while `processed`; a `ready` or `failed` upload can take file changes again, which drop the results and check again.
+- **Same rows as the data check.** The task re-reads the confirmed files (`validation.tasks.sheet_inputs`) and runs `engine.clean()`: the same parsers, duplicate rule and corrected-row replacement, so "kept" and "left out" are exactly what the person saw. If the totals differ from the confirmed `ValidationRun`, the job fails with "your files changed". `ValidationRun.decisions` are applied (category merges) before calculating.
+- **Profile drives interpretation.** The module gets a `ProcessContext` (currency, time zone, industry, profile answers via `core.profiles.profile_answers`, industry words). Examples: restaurant `cost_source` (dish costs from recipes or the product sheet), `sales_include_tax` + `tax_rate` (sales shown before tax), `week_starts`. All of these default to safe values and are asked later, never at onboarding. Data wins over answers where they disagree (e.g. several outlets in the data still get the outlet comparison).
+- **Facts, not finished reports.** `process()` writes daily pre-aggregates as `ReportFact(kind, day, data)` rows (sales by outlet/channel/payment/status, items, customers, expenses, stock moves). Core adds `_used`/`_left_out` facts per day from the table's `measure`, so every period has its own coverage. `REPORT_MAX_FACTS` caps a run; facts are kept for the latest `REPORT_RUNS_WITH_FACTS` runs (older runs stay listed, without numbers).
+- **Reports at read time.** `GET /b/{id}/reports/latest` (and `/reports/{run_id}`), `Perm.VIEW_REPORTS`, with `period` (day, week, month, quarter, year, custom, all), `anchor`/`start`/`end`, `outlet` and `compare`. `core/processing/periods.py` resolves the period and the one before (only when the data reaches back that far); the module's `report()` returns sections, each with a plain verdict, metrics with change and direction, a trend series, detail tables, notes and definitions. Every response has a coverage line ("Based on 98.5% of your orders by value. 3 rows worth ₦350k were left out…"), which includes rows with unreadable dates and whether leaving out was automatic.
+- **Profit guard.** Gross profit only when items with a known cost make at least 95% of item sales; gross profit = costed sales − their cost (never overstated by uncosted items) and the margin is over costed sales; otherwise "Profit isn't shown yet" with the reason and coverage. Profit after running costs = gross profit − expenses, leaving out stock purchases so stock isn't counted twice.
+- **Reliability.** Soft time limit `PROCESS_TIME_LIMIT_SECONDS`; storage errors retry twice (Celery only); any other failure sets the job and upload `failed` with a plain message, the trace in `Job.detail` for admins, and a "Try again" (`POST .../processing`, rate-limited). Audit: `report.processing_started`, `report.generated`, `report.failed`.
+- **Immutability.** `DatasetVersion` refuses `UPDATE` with a database trigger; all three tables are tenant tables with RLS.
+- **Decision (2026-12-10).** Reports use the latest processed upload's run; uploads are not combined yet (open question 3). Source files stay in storage and are reproducible from the recorded checksums, so no Parquet snapshot is written for the MVP.
+
+Saved datasets: each processed upload creates a new `DatasetVersion`. **[Open]** Combining several uploads (e.g. one file per month) into one history needs merge rules; until then the latest upload's run is the report.
 
 ---
 
@@ -216,4 +230,4 @@ Still open:
 
 1. Data region for production (affects the Neon and R2 region choice at launch).
 2. Maximum expected file size and row counts per upload (50 MB per file is assumed for the MVP).
-3. Merge rules when a new upload overlaps an earlier period.
+3. Merge rules when a new upload overlaps an earlier period. Until agreed, reports show the latest processed upload only (M5).

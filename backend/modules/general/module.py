@@ -11,7 +11,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from modules import commerce
 from modules.base import FieldSpec, Industry, ProfileQuestion, TableSpec
+from modules.processing import (
+    Dataset,
+    FactReader,
+    FilterOption,
+    ProcessContext,
+    ProcessOutput,
+    ReportQuery,
+    Section,
+)
 
 
 def f(key: str, label: str, *synonyms: str, **spec: Any) -> FieldSpec:
@@ -307,18 +317,64 @@ INDUSTRIES: tuple[Industry, ...] = (
 )
 
 
+# Where the shared metrics find a general business's data. Each sales row can
+# be a whole sale or one line of it (the sale number groups lines), so the
+# sales table also gives product figures.
+SCHEMA = commerce.CommerceSchema(
+    orders="sales",
+    order_id="sale_id",
+    order_date="sale_date",
+    order_total="amount",
+    order_status="",
+    order_channel="channel",
+    order_payment="payment_method",
+    order_outlet="location_id",
+    order_customer="customer_id",
+    items="sales",
+    item_product="item_id",
+    item_quantity="quantity",
+    item_name="item_name",
+    products="items",
+    product_id="item_id",
+    product_name="item_name",
+    product_category="category",
+    product_price="unit_price",
+    product_cost="unit_cost",
+    customers="",
+    outlets="locations",
+    outlet_id="location_id",
+    outlet_name="location_name",
+    expense_outlet="location_id",
+    words=commerce.Words(order="sale", orders="sales", walk_in="unnamed"),
+)
+
+
 @dataclass(frozen=True)
 class GeneralModule:
     key: str = "general"
     name: str = "General business"
-    version: str = "0.1.0"
+    # 0.2.0: processing and metrics (M5).
+    version: str = "0.2.0"
     industries: tuple[Industry, ...] = INDUSTRIES
 
     def dataset_tables(self) -> tuple[TableSpec, ...]:
         return TABLES
 
     def profile_questions(self) -> tuple[ProfileQuestion, ...]:
-        return ()
+        return commerce.TAX_QUESTIONS
+
+    def process(self, dataset: Dataset, ctx: ProcessContext) -> ProcessOutput:
+        facts, meta = commerce.process(dataset, ctx, SCHEMA)
+        return ProcessOutput(facts=facts, meta=meta)
+
+    def report(self, facts: FactReader, query: ReportQuery, ctx: ProcessContext) -> list[Section]:
+        return commerce.sections(facts, query, ctx, SCHEMA)
+
+    def filter_options(self, facts: FactReader, ctx: ProcessContext) -> list[FilterOption]:
+        return commerce.filter_options(facts, SCHEMA, ctx)
+
+    def metric_definitions(self) -> dict[str, str]:
+        return commerce.definitions(SCHEMA)
 
 
 module = GeneralModule()

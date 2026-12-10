@@ -54,7 +54,7 @@ def _file_audit(file: SourceFile) -> dict[str, Any]:
 
 def require_editable(upload: DataUpload) -> None:
     if not upload.editable:
-        raise UploadError("Files can't be changed after processing has started.")
+        raise UploadError("Files can't be changed while your numbers are being worked out.")
 
 
 def create_upload(business_id: uuid.UUID, actor_id: uuid.UUID, module_key: str) -> DataUpload:
@@ -327,7 +327,13 @@ def refresh_stage(upload: DataUpload) -> None:
     files change, so a mapped or validated upload goes back to inspection."""
     if not upload.editable:
         return
-    if upload.stage in {UploadStage.MAPPED, UploadStage.VALIDATED, UploadStage.CONFIRMED}:
+    if upload.stage in {
+        UploadStage.MAPPED,
+        UploadStage.VALIDATED,
+        UploadStage.CONFIRMED,
+        UploadStage.READY,
+        UploadStage.FAILED,
+    }:
         # A file changed after mapping (a correction): validate again once
         # the files are inspected. The mapping is kept as the suggestion.
         from core.validation.service import drop_results

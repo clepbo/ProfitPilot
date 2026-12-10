@@ -376,6 +376,10 @@ def confirm(
             "automatic": auto,
         },
     )
+    # Least work for the owner: processing starts as soon as the data is confirmed.
+    from core.processing import service as processing
+
+    processing.start(upload, actor_id)
     return run
 
 

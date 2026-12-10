@@ -142,7 +142,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         ...(can("manage_datasets")
           ? [{ href: `${base}/data`, label: "Data uploads", icon: UploadIcon }]
           : []),
-        { href: `${base}/reports`, label: "Reports", icon: ReportIcon, soon: true },
+        { href: `${base}/reports`, label: "Reports", icon: ReportIcon },
       ],
     },
     {

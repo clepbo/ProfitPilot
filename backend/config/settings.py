@@ -306,6 +306,12 @@ AI_MATCH_MODEL = env.str("AI_MATCH_MODEL", default="claude-opus-5-5")
 AUTO_EXCLUDE_MAX_SHARE = env.float("AUTO_EXCLUDE_MAX_SHARE", default=0.02)
 AUTO_EXCLUDE_MAX_SLICE_SHARE = env.float("AUTO_EXCLUDE_MAX_SLICE_SHARE", default=0.05)
 
+# Processing and reports (M5). A processing job is stopped after this long
+# (Celery runner); the report facts of only the latest runs are kept.
+PROCESS_TIME_LIMIT_SECONDS = env.int("PROCESS_TIME_LIMIT_SECONDS", default=900)
+REPORT_RUNS_WITH_FACTS = env.int("REPORT_RUNS_WITH_FACTS", default=3)
+REPORT_MAX_FACTS = env.int("REPORT_MAX_FACTS", default=400_000)
+
 # --- Redis / Celery / cache -------------------------------------------------
 
 REDIS_URL = env.str("REDIS_URL", default="redis://localhost:6379/0")
