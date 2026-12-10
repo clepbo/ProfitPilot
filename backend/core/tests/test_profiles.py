@@ -161,6 +161,8 @@ def test_something_else_keeps_a_short_note() -> None:
         {"industry": "retail", "answers": {"locations": "dozens"}},
         {"industry": "retail", "answers": {"channels": "online"}},
         {"industry": "retail", "answers": {"channels": ["telepathy"]}},
+        {"industry": "retail", "answers": {"channels": ["online"] * 5000}},
+        {"industry": "retail", "answers": {"channels": [["online"]]}},
         {"industry": "retail", "answers": {"is_admin": True}},
         {"industry": "other", "answers": {"industry_note": "bad\x00text"}},
     ],
