@@ -162,9 +162,7 @@ def test_small_workbook_end_to_end(
     assert blocked.status_code == 409
     assert "need correction" in blocked.json()["detail"]
     with capture() as callbacks:
-        done = call(
-            client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {"exclude_error_rows": True}
-        )
+        done = call(client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {"exclude_error_rows": True})
     assert done.status_code == 200, done.content
     # Confirming starts processing straight away; files are locked meanwhile.
     assert done.json()["stage"] == "processed"
@@ -632,9 +630,7 @@ def test_corrected_rows_go_back_in_place_of_the_old_ones(
     client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
     _confirm_mapping(client, capture, bid, uid, _mapping(client, bid, uid)["entries"])
     with capture(execute=True):
-        done = call(
-            client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {"exclude_error_rows": True}
-        )
+        done = call(client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {"exclude_error_rows": True})
     assert done.json()["stage"] == "processed"
     assert call(client, "GET", f"/b/{bid}/uploads/{uid}").json()["stage"] == "ready"
 

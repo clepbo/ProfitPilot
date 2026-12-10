@@ -131,7 +131,9 @@ def test_own_business_cannot_reach_other_businesses_objects(
         "run_id": t["a_run"],
     }
     for path, method in _workspace_operations():
-        if not any(f"{{{k}}}" in path for k in ("member_id", "invitation_id", "upload_id", "run_id")):
+        if not any(
+            f"{{{k}}}" in path for k in ("member_id", "invitation_id", "upload_id", "run_id")
+        ):
             continue
         response = call(t["b_client"], method, _fill(path, ids), BODY)
         assert response.status_code == 404, f"{method} {path}: {response.status_code}"

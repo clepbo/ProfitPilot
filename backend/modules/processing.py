@@ -74,6 +74,8 @@ class ProcessContext:
     timezone: str
     industry: str = ""
     profile: Mapping[str, Any] = field(default_factory=dict)
+    # The business's words: {"item": "menu item", "location": "outlet", ...}.
+    terms: Mapping[str, str] = field(default_factory=dict)
 
     def answer(self, key: str, default: Any = None) -> Any:
         value = self.profile.get(key)

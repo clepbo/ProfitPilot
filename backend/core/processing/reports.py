@@ -79,6 +79,7 @@ def build(
         timezone=ctx.timezone,
         industry=ctx.industry,
         profile={**(run.parameters.get("profile") or {}), **dict(ctx.profile)},
+        terms=ctx.terms,
     )
     starts = week_start(ctx)
     resolved = periods.resolve(

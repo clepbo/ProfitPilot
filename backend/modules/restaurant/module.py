@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from modules import commerce
-from modules.base import FieldSpec, Industry, TableSpec
+from modules.base import FieldSpec, Industry, ProfileQuestion, TableSpec
 from modules.processing import (
     Dataset,
     FactReader,
@@ -517,6 +517,22 @@ INDUSTRIES: tuple[Industry, ...] = (
 )
 
 
+QUESTIONS: tuple[ProfileQuestion, ...] = (
+    ProfileQuestion(
+        "cost_source",
+        "How should we work out what each dish costs you?",
+        help="Used for gross profit. Pick recipes if your menu costs are out of date.",
+        type="choice",
+        options=(
+            ("auto", "Use the menu cost, or the recipe when there's no cost"),
+            ("products", "Only the cost on the menu"),
+            ("recipes", "Only the recipes and ingredient prices"),
+        ),
+        default="auto",
+    ),
+    *commerce.TAX_QUESTIONS,
+)
+
 SCHEMA = commerce.CommerceSchema(words=commerce.Words(product="menu item", products="menu items"))
 
 
@@ -550,6 +566,9 @@ class RestaurantModule:
     def dataset_tables(self) -> tuple[TableSpec, ...]:
         return TABLES
 
+    def profile_questions(self) -> tuple[ProfileQuestion, ...]:
+        return QUESTIONS
+
     def process(self, dataset: Dataset, ctx: ProcessContext) -> ProcessOutput:
         costs = unit_costs(dataset, ctx)
         facts, meta = commerce.process(dataset, ctx, SCHEMA, unit_costs=costs)
@@ -561,7 +580,7 @@ class RestaurantModule:
         return [*commerce.sections(facts, query, ctx, SCHEMA), inventory.section(facts, query, ctx)]
 
     def filter_options(self, facts: FactReader, ctx: ProcessContext) -> list[FilterOption]:
-        return commerce.filter_options(facts, SCHEMA)
+        return commerce.filter_options(facts, SCHEMA, ctx)
 
     def metric_definitions(self) -> dict[str, str]:
         return {**commerce.definitions(SCHEMA), **inventory.DEFINITIONS}

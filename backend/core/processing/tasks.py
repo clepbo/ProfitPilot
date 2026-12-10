@@ -54,6 +54,7 @@ from core.processing.service import (
     prune_facts,
 )
 from core.validation import engine
+from core.validation.service import module_of
 from core.validation.tasks import sheet_inputs
 from core.workspaces import tenancy
 from core.workspaces.audit import record
@@ -176,7 +177,9 @@ def _process(bid: uuid.UUID, uid: uuid.UUID, jid: uuid.UUID, actor: uuid.UUID | 
         )
         if run is None or run.summary is None:
             raise _Fail(FILES_CHANGED, "no confirmed validation run")
-        module = base.get(upload.module_key)
+        # The tables as they apply to this business (e.g. no location column
+        # needed with one location), exactly as the data check read them.
+        module = module_of(upload)
         processor = processing_module(upload.module_key)
         ctx = context_for(upload.business)
         entries = [e for e in run.mapping.get("sheets", []) if e.get("table")]
@@ -260,6 +263,7 @@ def _process(bid: uuid.UUID, uid: uuid.UUID, jid: uuid.UUID, actor: uuid.UUID | 
                 "timezone": ctx.timezone,
                 "industry": ctx.industry,
                 "profile": _json_safe(dict(ctx.profile)),
+                "terms": dict(ctx.terms),
             },
             coverage=cover,
             meta=meta,

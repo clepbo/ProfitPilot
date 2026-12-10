@@ -44,7 +44,7 @@ def make_run(business_id: Any, facts: dict[str, list[dict[str, Any]]] | None = N
             mapping={"sheets": []},
         )
         days = [r["day"] for rows in facts.values() for r in rows if r.get("day")]
-        run = ReportRun.objects.create(
+        run: ReportRun = ReportRun.objects.create(
             business_id=bid,
             upload=upload,
             dataset=version,

@@ -13,9 +13,10 @@ import datetime as dt
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
+from modules.base import ProfileQuestion
 from modules.processing import (
     PROFIT_GUARD_COVERAGE,
     Dataset,
@@ -49,6 +50,32 @@ _STOCK_EXPENSE = re.compile(
     re.I,
 )
 WALK_IN = ""  # the customer key of sales without a customer
+
+# How the numbers are read, asked only when the data shows they matter
+# (ask_at="later"); until then the defaults hold.
+TAX_QUESTIONS: tuple[ProfileQuestion, ...] = (
+    ProfileQuestion(
+        "sales_include_tax",
+        "Do the sale amounts in your files include VAT or sales tax?",
+        help="If they do, we can show your sales before tax.",
+        type="choice",
+        options=(("yes", "Yes, tax is included"), ("no", "No"), ("not_sure", "Not sure")),
+        default="not_sure",
+    ),
+    ProfileQuestion(
+        "tax_rate",
+        "What is the tax rate, in percent?",
+        help="For example 7.5 for VAT in Nigeria.",
+        type="number",
+    ),
+    ProfileQuestion(
+        "week_starts",
+        "Which day does your week start on?",
+        type="choice",
+        options=(("monday", "Monday"), ("sunday", "Sunday")),
+        default="monday",
+    ),
+)
 TOP_N = 10
 
 
@@ -61,6 +88,29 @@ class Words:
     product: str = "product"
     products: str = "products"
     walk_in: str = "walk-in"
+
+
+class _Bucket:
+    """Orders and their value. An order split over several rows (one per
+    product, as many sales files are) is counted once by its ID."""
+
+    __slots__ = ("amount", "ids", "unnamed")
+
+    def __init__(self) -> None:
+        self.ids: set[str] = set()
+        self.unnamed = 0
+        self.amount = 0.0
+
+    def add(self, order_id: str, amount: float) -> None:
+        if order_id:
+            self.ids.add(order_id)
+        else:
+            self.unnamed += 1
+        self.amount += amount
+
+    @property
+    def count(self) -> int:
+        return len(self.ids) + self.unnamed
 
 
 @dataclass(frozen=True)
@@ -115,6 +165,22 @@ class CommerceSchema:
     words: Words = Words()
 
 
+def with_terms(schema: CommerceSchema, ctx: ProcessContext) -> CommerceSchema:
+    """The schema speaking the business's words ("menu item", "shop")."""
+    t = ctx.terms
+    if not t:
+        return schema
+    w = schema.words
+    words = replace(
+        w,
+        product=t.get("item", w.product),
+        products=t.get("items", w.products),
+        outlet=t.get("location", w.outlet),
+        outlets=t.get("locations", w.outlets),
+    )
+    return replace(schema, words=words)
+
+
 def counted(status: str | None) -> bool:
     return not (status and _NOT_COUNTED.search(status))
 
@@ -148,9 +214,9 @@ def process(
     unit_costs: Mapping[str, float] | None = None,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """Facts for sales, items, customers and expenses, plus meta notes.
-    `unit_costs` (product -> cost of one unit) overrides the products table,
-    e.g. a restaurant costing dishes from recipes."""
-    s = schema
+    `unit_costs` (product -> cost of one unit), when given, replaces the
+    products table's costs, e.g. a restaurant costing dishes from recipes."""
+    s = with_terms(schema, ctx)
     facts: dict[str, list[dict[str, Any]]] = {}
     notes: list[str] = []
     meta: dict[str, Any] = {"notes": notes}
@@ -160,9 +226,12 @@ def process(
 
     orders = dataset.get(s.orders)
     order_info: dict[str, tuple[dt.date, str, bool]] = {}
+    # (day, outlet, counted, row) of every order line, for product figures.
+    lines_of: list[tuple[dt.date, str, bool, dict[str, Any]]] = []
+    lines_in_orders = s.items == s.orders
     if orders is not None:
-        sales: dict[tuple[Any, ...], list[float]] = defaultdict(lambda: [0, 0.0])
-        customers: dict[tuple[Any, ...], list[float]] = defaultdict(lambda: [0, 0.0])
+        sales: dict[tuple[Any, ...], _Bucket] = defaultdict(_Bucket)
+        customers: dict[tuple[Any, ...], _Bucket] = defaultdict(_Bucket)
         for row in orders.rows:
             day = as_day(row.get(s.order_date))
             amount = _num(row.get(s.order_total))
@@ -172,6 +241,7 @@ def process(
             status = _text(row.get(s.order_status))
             ok = counted(status)
             outlet = _text(row.get(s.order_outlet))
+            order_id = _text(row.get(s.order_id))
             key = (
                 day,
                 outlet,
@@ -180,16 +250,13 @@ def process(
                 status,
                 ok,
             )
-            bucket = sales[key]
-            bucket[0] += 1
-            bucket[1] += amount
-            order_id = _text(row.get(s.order_id))
+            sales[key].add(order_id, amount)
             if order_id:
                 order_info[order_id] = (day, outlet, ok)
             if ok:
-                ckey = (day, _text(row.get(s.order_customer)), outlet)
-                customers[ckey][0] += 1
-                customers[ckey][1] += amount
+                customers[(day, _text(row.get(s.order_customer)), outlet)].add(order_id, amount)
+            if lines_in_orders:
+                lines_of.append((day, outlet, ok, row))
         facts["sales"] = [
             {
                 "day": k[0],
@@ -198,8 +265,8 @@ def process(
                 "payment": k[3],
                 "status": k[4],
                 "counted": k[5],
-                "orders": v[0],
-                "amount": round(v[1], 4),
+                "orders": v.count,
+                "amount": round(v.amount, 4),
             }
             for k, v in sales.items()
         ]
@@ -208,8 +275,8 @@ def process(
                 "day": k[0],
                 "customer": k[1],
                 "outlet": k[2],
-                "orders": v[0],
-                "amount": round(v[1], 4),
+                "orders": v.count,
+                "amount": round(v.amount, 4),
             }
             for k, v in customers.items()
         ]
@@ -231,24 +298,28 @@ def process(
         p: c["cost"] for p, c in catalogue.items() if c["cost"] is not None and c["cost"] >= 0
     }
     if unit_costs is not None:
-        costs = {**costs, **unit_costs}
+        costs = dict(unit_costs)
 
-    items = dataset.get(s.items)
-    if items is not None and order_info:
-        lines: dict[tuple[Any, ...], list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0, 0])
-        orphans = 0
+    items = None if lines_in_orders else dataset.get(s.items)
+    orphans = 0
+    if items is not None:
         for row in items.rows:
             info = order_info.get(_text(row.get(s.item_order)))
             if info is None:
                 orphans += 1
                 continue
-            day, outlet, ok = info
+            lines_of.append((*info, row))
+    if lines_of:
+        lines: dict[tuple[Any, ...], list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0, 0])
+        for day, outlet, ok, row in lines_of:
             if not ok:
                 continue
             product = _text(row.get(s.item_product)) or _text(row.get(s.item_name))
             if not product:
                 continue
-            quantity = _num(row.get(s.item_quantity)) or 0.0
+            quantity = _num(row.get(s.item_quantity))
+            if quantity is None:
+                quantity = 1.0 if lines_in_orders else 0.0
             if s.item_name and product not in catalogue:
                 catalogue[product] = {
                     "name": _text(row.get(s.item_name)) or product,
@@ -257,7 +328,10 @@ def process(
                     "cost": None,
                 }
             line_cost = _num(row.get(s.item_cost)) if s.item_cost else None
-            revenue = _line_revenue(row, s, quantity, catalogue.get(product))
+            if lines_in_orders:
+                revenue = _num(row.get(s.order_total))
+            else:
+                revenue = _line_revenue(row, s, quantity, catalogue.get(product))
             if revenue is None:
                 continue
             revenue /= divisor
@@ -430,6 +504,7 @@ def _names(facts: FactReader, kind: str, key: str) -> dict[str, str]:
 def sections(
     facts: FactReader, query: ReportQuery, ctx: ProcessContext, schema: CommerceSchema
 ) -> list[Section]:
+    schema = with_terms(schema, ctx)
     w = schema.words
     cur = ctx.currency
     against = query.previous.label if query.previous else ""
@@ -452,12 +527,15 @@ def sections(
     cost = _sum(items.now, "cost")
     cost_coverage = costed / item_revenue if item_revenue else 0.0
     profit_ok = bool(item_revenue) and cost_coverage >= PROFIT_GUARD_COVERAGE
-    gross = item_revenue - cost if profit_ok else None
+    # Profit counts only sales whose cost is known, so it is never overstated
+    # by sales that would carry an unknown cost.
+    gross = costed - cost if profit_ok else None
     prev_gross = None
     if items.before is not None and _sum(items.before, "revenue"):
         before_rev = _sum(items.before, "revenue")
-        if _sum(items.before, "costed_revenue") / before_rev >= PROFIT_GUARD_COVERAGE:
-            prev_gross = before_rev - _sum(items.before, "cost")
+        before_costed = _sum(items.before, "costed_revenue")
+        if before_costed / before_rev >= PROFIT_GUARD_COVERAGE:
+            prev_gross = before_costed - _sum(items.before, "cost")
 
     # --- sales ------------------------------------------------------------------
     if not sales.now and not facts.rows("sales"):
@@ -557,6 +635,7 @@ def sections(
             revenue=revenue,
             item_revenue=item_revenue,
             cost=cost,
+            costed=costed,
             cost_coverage=cost_coverage,
             gross=gross,
             prev_gross=prev_gross,
@@ -1004,6 +1083,7 @@ def _profit(
     revenue: float,
     item_revenue: float,
     cost: float,
+    costed: float,
     cost_coverage: float,
     gross: float | None,
     prev_gross: float | None,
@@ -1039,7 +1119,12 @@ def _profit(
         )
     else:
         reason = ""
-    margin = gross / item_revenue if gross is not None and item_revenue else None
+    margin = gross / costed if gross is not None and costed else None
+    if gross is not None and cost_coverage < 0.9995:
+        notes.append(
+            f"Profit is based on the {percent(cost_coverage)} of {w.product} sales whose cost "
+            f"we know ({money(costed, cur)}). Add the missing costs to include the rest."
+        )
     metrics.append(
         Metric(
             "gross_profit",
@@ -1198,7 +1283,11 @@ def _profit(
     )
 
 
-def filter_options(facts: FactReader, schema: CommerceSchema) -> list[FilterOption]:
+def filter_options(
+    facts: FactReader, schema: CommerceSchema, ctx: ProcessContext | None = None
+) -> list[FilterOption]:
+    if ctx is not None:
+        schema = with_terms(schema, ctx)
     names = _names(facts, "outlets", "outlet")
     seen = sorted({str(r["outlet"]) for r in facts.rows("sales") if r.get("outlet")})
     if len(seen) < 2:

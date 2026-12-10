@@ -13,7 +13,6 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import timedelta
-from typing import Any
 
 from django.conf import settings
 from django.db import transaction
@@ -49,12 +48,14 @@ def processing_module(key: str) -> ProcessingModule:
 def context_for(business: Business) -> ProcessContext:
     """The business settings a module reads: currency, timezone, industry and
     the owner's profile answers with defaults filled in."""
-    answers: dict[str, Any] = dict(getattr(business, "profile", None) or {})
+    from core import profiles
+
     return ProcessContext(
         currency=business.currency,
         timezone=business.timezone,
-        industry=str(getattr(business, "industry", "") or ""),
-        profile=answers,
+        industry=business.industry,
+        profile=profiles.profile_answers(business.industry, business.profile),
+        terms=profiles.terms(business.industry),
     )
 
 
