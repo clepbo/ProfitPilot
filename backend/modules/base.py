@@ -117,6 +117,9 @@ class Industry:
     terms: tuple[tuple[str, str], ...] = ()
     options: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
     order: int = 100
+    # A generic picture for the picker: food, shop, truck, tools, bed,
+    # factory or other. The interface maps it to an icon.
+    icon: str = "other"
 
 
 DEFAULT_TERMS: dict[str, str] = {

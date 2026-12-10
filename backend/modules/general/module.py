@@ -207,6 +207,7 @@ INDUSTRIES: tuple[Industry, ...] = (
         "general",
         terms=(("location", "shop"), ("locations", "shops")),
         order=20,
+        icon="shop",
     ),
     Industry(
         "wholesale",
@@ -226,6 +227,7 @@ INDUSTRIES: tuple[Industry, ...] = (
             ),
         ),
         order=30,
+        icon="truck",
     ),
     Industry(
         "services",
@@ -256,6 +258,7 @@ INDUSTRIES: tuple[Industry, ...] = (
             ),
         ),
         order=40,
+        icon="tools",
     ),
     Industry(
         "hospitality",
@@ -269,6 +272,7 @@ INDUSTRIES: tuple[Industry, ...] = (
             ("locations", "properties"),
         ),
         order=50,
+        icon="bed",
     ),
     Industry(
         "manufacturing",
@@ -290,6 +294,7 @@ INDUSTRIES: tuple[Industry, ...] = (
             ),
         ),
         order=60,
+        icon="factory",
     ),
     Industry(
         "other",
@@ -297,6 +302,7 @@ INDUSTRIES: tuple[Industry, ...] = (
         "Tell us in a few words",
         "general",
         order=90,
+        icon="other",
     ),
 )
 

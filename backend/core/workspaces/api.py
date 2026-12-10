@@ -224,6 +224,7 @@ def onboarding(request: HttpRequest) -> OnboardingOut:
                 key=i.key,
                 label=i.label,
                 description=i.description,
+                icon=i.icon,
                 terms=profiles.terms(i.key),
                 questions=[_question_out(q) for q in profiles.questions(i.key)],
             )

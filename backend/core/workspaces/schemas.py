@@ -127,6 +127,7 @@ class IndustryOut(Schema):
     key: str
     label: str
     description: str
+    icon: str
     terms: dict[str, str]
     questions: list[QuestionOut]
 

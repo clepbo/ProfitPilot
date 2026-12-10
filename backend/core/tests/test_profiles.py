@@ -47,6 +47,8 @@ def test_onboarding_lists_industries_with_their_words_and_questions() -> None:
     ]
     # The restaurant words its options for restaurants.
     assert {"value": "in_person", "label": "Dine-in"} in questions["channels"]["options"]
+    assert questions["locations"]["label"] == "How many outlets do you run?"
+    assert restaurant["icon"] == "food"
     retail = next(i for i in data["industries"] if i["key"] == "retail")
     assert retail["terms"]["locations"] == "shops"
 

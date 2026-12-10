@@ -501,6 +501,7 @@ INDUSTRIES: tuple[Industry, ...] = (
             ),
         ),
         order=10,
+        icon="food",
     ),
 )
 

@@ -32,8 +32,8 @@ INDUSTRY_NOTE_MAX = 80
 PLATFORM_QUESTIONS: tuple[ProfileQuestion, ...] = (
     ProfileQuestion(
         LOCATIONS,
-        "How many locations do you run?",
-        help="Shops, branches or sites where you sell.",
+        "How many {locations} do you run?",
+        help="Count every place where you sell or serve customers.",
         type="choice",
         options=(("one", "Just one"), ("few", "2 to 5"), ("many", "6 or more")),
         default="one",
@@ -75,18 +75,24 @@ PLATFORM_QUESTIONS: tuple[ProfileQuestion, ...] = (
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
+class _Words(dict[str, str]):
+    """Terms for str.format_map; an unknown {placeholder} is left as it is."""
+
+    def __missing__(self, key: str) -> str:
+        return "{" + key + "}"
+
+
 class ProfileError(ValueError):
     """An answer that isn't allowed. The message is safe to show."""
 
 
 def _for_industry(question: ProfileQuestion, industry: Industry | None) -> ProfileQuestion:
-    """The question with this industry's wording for its options."""
-    if industry is None:
-        return question
-    options = dict(industry.options).get(question.key)
-    if not options:
-        return question
-    return replace(question, options=options)
+    """The question in this industry's words: its terms in the label ("How
+    many outlets…") and its own option labels."""
+    words = _Words({**DEFAULT_TERMS, **dict(industry.terms if industry else ())})
+    label = question.label.format_map(words)
+    options = dict(industry.options).get(question.key) if industry else None
+    return replace(question, label=label, options=options or question.options)
 
 
 def questions(industry_key: str) -> tuple[ProfileQuestion, ...]:
@@ -95,7 +101,11 @@ def questions(industry_key: str) -> tuple[ProfileQuestion, ...]:
     industry = base.get_industry(industry_key)
     module = base.module_for_industry(industry_key)
     platform = tuple(_for_industry(q, industry) for q in PLATFORM_QUESTIONS)
-    own = tuple(q for q in base.module_questions(module) if q.key not in _platform_keys())
+    own = tuple(
+        _for_industry(q, industry)
+        for q in base.module_questions(module)
+        if q.key not in _platform_keys()
+    )
     return platform + own
 
 
