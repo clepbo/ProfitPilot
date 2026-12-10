@@ -161,18 +161,29 @@ def test_small_workbook_end_to_end(
     blocked = call(client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {})
     assert blocked.status_code == 409
     assert "need correction" in blocked.json()["detail"]
-    done = call(client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {"exclude_error_rows": True})
+    with capture() as callbacks:
+        done = call(
+            client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {"exclude_error_rows": True}
+        )
     assert done.status_code == 200, done.content
-    assert done.json()["stage"] == "confirmed"
+    # Confirming starts processing straight away; files are locked meanwhile.
+    assert done.json()["stage"] == "processed"
     assert done.json()["exclude_error_rows"] is True
     assert done.json()["confirmed_by_name"]
+    assert call(client, "GET", f"/b/{bid}/uploads/{uid}").json()["editable"] is False
 
     actions = _actions(bid)
     assert "upload.mapping_confirmed" in actions
     assert "upload.validated" in actions
-    assert actions[-1] == "upload.confirmed"
+    assert actions[-2:] == ["upload.confirmed", "report.processing_started"]
+    for callback in callbacks:
+        callback()
+    processing = call(client, "GET", f"/b/{bid}/uploads/{uid}/processing").json()
+    assert processing["stage"] == "ready", processing
+    assert processing["job"]["status"] == "succeeded"
+    assert _actions(bid)[-1] == "report.generated"
     # The mapping can't change once confirmed, but corrections can still be
-    # added until processing starts (they send it back to a new check).
+    # added after processing (they send it back to a new check).
     detail = call(client, "GET", f"/b/{bid}/uploads/{uid}").json()
     assert detail["editable"] is True
     again = _confirm_mapping(client, capture, bid, uid, view["entries"])
@@ -482,8 +493,8 @@ def test_small_problems_are_left_out_without_asking(
     assert _confirm_mapping(client, capture, bid, uid, view["entries"]).status_code == 200
     result = _validation(client, bid, uid)
     # 40 of 48,705 rows need correction: under 2%, so they're left out and
-    # the spellings merged, recorded as automatic.
-    assert result["stage"] == "confirmed"
+    # the spellings merged, recorded as automatic. Processing follows.
+    assert result["stage"] == "ready"
     assert result["exclude_error_rows"] is True
     assert result["decisions"]["auto"] is True
     assert result["decisions"]["merge_categories"]
@@ -620,8 +631,12 @@ def test_corrected_rows_go_back_in_place_of_the_old_ones(
     capture = django_capture_on_commit_callbacks
     client, bid, uid, _ = _inspected_upload(owner, s3, capture, _workbook())
     _confirm_mapping(client, capture, bid, uid, _mapping(client, bid, uid)["entries"])
-    done = call(client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {"exclude_error_rows": True})
-    assert done.json()["stage"] == "confirmed"
+    with capture(execute=True):
+        done = call(
+            client, "POST", f"/b/{bid}/uploads/{uid}/confirm", {"exclude_error_rows": True}
+        )
+    assert done.json()["stage"] == "processed"
+    assert call(client, "GET", f"/b/{bid}/uploads/{uid}").json()["stage"] == "ready"
 
     # The person fixes A-2's date and A-9's order in the downloaded file...
     response = client.get(f"/api/b/{bid}/uploads/{uid}/validation/rows-to-fix.xlsx")
@@ -638,7 +653,7 @@ def test_corrected_rows_go_back_in_place_of_the_old_ones(
     fixed = io.BytesIO()
     book.save(fixed)
 
-    # ...and drops it back into the same, already confirmed, upload.
+    # ...and drops it back into the same, already processed, upload.
     _, added = put_and_complete(client, s3, capture, bid, uid, "rows-to-fix.xlsx", fixed.getvalue())
     assert added.status_code == 200, added.content
     view = _mapping(client, bid, uid)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import tempfile
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,7 @@ from core.validation.reader import read_sheet
 from core.validation.service import ValidationAction, auto_confirmable, confirm, module_of
 from core.workspaces import tenancy
 from core.workspaces.audit import record
+from modules.base import IndustryModule
 
 logger = logging.getLogger("profitpilot.validation")
 
@@ -85,46 +86,12 @@ def validate_upload(business_id: str, run_id: str, job_id: str) -> str:
         _fail(bid, jid, FILES_CHANGED)
         return "changed"
 
-    tables = {t.key: t for t in module.dataset_tables()}
     try:
         with tempfile.TemporaryDirectory(prefix="pp-validate-") as tmp:
-            paths: dict[str, Path] = {}
-            for file_id, file in files.items():
-                path = Path(tmp) / f"{file_id}.{file.kind}"
-                with path.open("wb") as fh:
-                    storage.download(bid, file.storage_key, fh)
-                paths[file_id] = path
-            inputs = []
-            total = max(len(entries), 1)
-            for index, entry in enumerate(entries):
-                file = files[entry["file_id"]]
-                inspection = file.inspection or {}
-                sheet = next(
-                    (s for s in inspection.get("sheets", []) if s["name"] == entry["sheet"]), None
-                )
-                if sheet is None:
-                    _fail(bid, jid, FILES_CHANGED)
-                    return "changed"
-                columns = {c: f for c, f in entry["columns"].items() if f}
-                fixes = REF_HEADER in [c.get("name") for c in sheet.get("columns", [])]
-                read = [*columns, REF_HEADER] if fixes else list(columns)
-                inputs.append(
-                    engine.SheetInput(
-                        file_id=entry["file_id"],
-                        file_name=file.original_name,
-                        sheet=entry["sheet"],
-                        table=tables[entry["table"]],
-                        columns=columns,
-                        unmapped=[c for c, f in entry["columns"].items() if not f],
-                        fixes=fixes,
-                        rows=_reporting(
-                            read_sheet(paths[entry["file_id"]], file.kind, sheet, inspection, read),
-                            progress,
-                            10 + int(70 * index / total),
-                            f"Reading {entry['sheet']}",
-                        ),
-                    )
-                )
+            inputs = sheet_inputs(bid, module, entries, files, Path(tmp), progress)
+            if inputs is None:
+                _fail(bid, jid, FILES_CHANGED)
+                return "changed"
             result = engine.validate(module, inputs)
     except Exception:
         logger.exception("validation.failed run=%s job=%s", rid, jid)
@@ -172,6 +139,55 @@ def validate_upload(business_id: str, run_id: str, job_id: str) -> str:
                 auto=True,
             )
     return "validated"
+
+
+def sheet_inputs(
+    bid: uuid.UUID,
+    module: IndustryModule,
+    entries: list[dict[str, Any]],
+    files: dict[str, SourceFile],
+    tmp: Path,
+    progress: Callable[[int, str], None],
+) -> list[engine.SheetInput] | None:
+    """Download the mapped files into `tmp` and stream each mapped sheet, the
+    same way for the data check and for processing (M5), so both read the
+    same rows. None if a sheet is no longer in its file."""
+    tables = {t.key: t for t in module.dataset_tables()}
+    paths: dict[str, Path] = {}
+    for file_id, file in files.items():
+        path = tmp / f"{file_id}.{file.kind}"
+        with path.open("wb") as fh:
+            storage.download(bid, file.storage_key, fh)
+        paths[file_id] = path
+    inputs = []
+    total = max(len(entries), 1)
+    for index, entry in enumerate(entries):
+        file = files[entry["file_id"]]
+        inspection = file.inspection or {}
+        sheet = next((s for s in inspection.get("sheets", []) if s["name"] == entry["sheet"]), None)
+        if sheet is None:
+            return None
+        columns = {c: f for c, f in entry["columns"].items() if f}
+        fixes = REF_HEADER in [c.get("name") for c in sheet.get("columns", [])]
+        read = [*columns, REF_HEADER] if fixes else list(columns)
+        inputs.append(
+            engine.SheetInput(
+                file_id=entry["file_id"],
+                file_name=file.original_name,
+                sheet=entry["sheet"],
+                table=tables[entry["table"]],
+                columns=columns,
+                unmapped=[c for c, f in entry["columns"].items() if not f],
+                fixes=fixes,
+                rows=_reporting(
+                    read_sheet(paths[entry["file_id"]], file.kind, sheet, inspection, read),
+                    progress,
+                    10 + int(70 * index / total),
+                    f"Reading {entry['sheet']}",
+                ),
+            )
+        )
+    return inputs
 
 
 def _reporting(

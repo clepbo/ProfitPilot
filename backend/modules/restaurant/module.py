@@ -5,7 +5,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from modules import commerce
 from modules.base import FieldSpec, Industry, TableSpec
+from modules.processing import (
+    Dataset,
+    FactReader,
+    FilterOption,
+    ProcessContext,
+    ProcessOutput,
+    ReportQuery,
+    Section,
+)
+from modules.restaurant import inventory
 
 
 def f(key: str, label: str, *synonyms: str, **spec: Any) -> FieldSpec:
@@ -506,15 +517,54 @@ INDUSTRIES: tuple[Industry, ...] = (
 )
 
 
+SCHEMA = commerce.CommerceSchema(words=commerce.Words(product="menu item", products="menu items"))
+
+
+def unit_costs(dataset: Dataset, ctx: ProcessContext) -> dict[str, float] | None:
+    """What one serving of each dish costs. The owner can say where costs
+    come from ("cost_source"); by default a product's own unit cost wins and
+    its recipe fills the gaps."""
+    source = ctx.answer("cost_source", "auto")
+    recipes = inventory.recipe_costs(dataset)
+    if source == "recipes":
+        return recipes
+    products = dataset.get("products")
+    own = {
+        str(r.get("product_id")).strip(): float(r["unit_cost"])
+        for r in (products.rows if products is not None else ())
+        if isinstance(r.get("unit_cost"), int | float) and r.get("product_id") is not None
+    }
+    if source == "products":
+        return own
+    return {**recipes, **own}
+
+
 @dataclass(frozen=True)
 class RestaurantModule:
     key: str = "restaurant"
     name: str = "Restaurant Intelligence"
-    version: str = "0.2.0"
+    # 0.3.0: processing and metrics (M5).
+    version: str = "0.3.0"
     industries: tuple[Industry, ...] = INDUSTRIES
 
     def dataset_tables(self) -> tuple[TableSpec, ...]:
         return TABLES
+
+    def process(self, dataset: Dataset, ctx: ProcessContext) -> ProcessOutput:
+        costs = unit_costs(dataset, ctx)
+        facts, meta = commerce.process(dataset, ctx, SCHEMA, unit_costs=costs)
+        facts.update(inventory.process(dataset))
+        meta["cost_source"] = ctx.answer("cost_source", "auto")
+        return ProcessOutput(facts=facts, meta=meta)
+
+    def report(self, facts: FactReader, query: ReportQuery, ctx: ProcessContext) -> list[Section]:
+        return [*commerce.sections(facts, query, ctx, SCHEMA), inventory.section(facts, query, ctx)]
+
+    def filter_options(self, facts: FactReader, ctx: ProcessContext) -> list[FilterOption]:
+        return commerce.filter_options(facts, SCHEMA)
+
+    def metric_definitions(self) -> dict[str, str]:
+        return {**commerce.definitions(SCHEMA), **inventory.DEFINITIONS}
 
 
 module = RestaurantModule()
