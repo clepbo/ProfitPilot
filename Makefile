@@ -16,7 +16,7 @@ test: test-backend test-frontend
 # Tests need a role that may create the throwaway test database, so they run
 # as the schema owner rather than the restricted app role.
 test-backend:
-	cd backend && DATABASE_URL=postgres://profitpilot:profitpilot@localhost:5432/profitpilot \
+	cd backend && DJANGO_ENV=test DATABASE_URL=postgres://profitpilot:profitpilot@localhost:5432/profitpilot \
 	  REDIS_URL=redis://localhost:6379/0 uv run pytest
 
 test-frontend:

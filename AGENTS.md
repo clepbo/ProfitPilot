@@ -34,6 +34,16 @@ make lint                          # ruff, mypy, eslint, tsc, prettier
 Backend without Docker: `cd backend && uv sync && uv run pytest` (needs Postgres and Redis; see `.env.example`).
 Frontend: `cd frontend && npm ci && npm run dev`.
 
+## proof: checks before "done"
+
+This repo uses [proof](https://github.com/IfeOlulesi/proof) (a Claude Code plugin, reviewed and pinned to commit `f77a318` in `.claude/settings.json`). Its checks live in [`.claude/proof.json`](.claude/proof.json) and mirror CI.
+
+- Where the plugin is loaded (local Claude Code), its gate runs these checks before Claude hands work back and in full before every commit. Don't commit past a failing gate.
+- Where it isn't loaded (cloud sessions, other tools), do the same by hand: before you call work done or commit, run every check in `.claude/proof.json` whose `when` paths you touched, and report what passed and what you didn't run.
+- Never edit `.claude/proof.json` or `.claude/settings.json` to make a failure go away. Adding a check is fine; removing or loosening one needs the owner's yes.
+- Backend checks need Postgres and Redis (`docker compose up db redis`).
+- Moving the pinned proof version is a reviewed change: read the new release's diff first.
+
 ## Definition of done for a PR
 
 - CI is green: lint, format, type check, tests, migrations check, dependency audit, secret scan, Docker builds.
