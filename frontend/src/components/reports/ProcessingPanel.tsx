@@ -49,7 +49,7 @@ export function ProcessingPanel({
     return () => window.clearInterval(timer);
   }, [current, load]);
 
-  async function retry() {
+  const retry = useCallback(async () => {
     setRetrying(true);
     const result = await reports.retry(businessId, uploadId);
     setRetrying(false);
@@ -57,7 +57,18 @@ export function ProcessingPanel({
       setState(result.data);
       onStageChange();
     } else setError(result.error);
-  }
+  }, [businessId, uploadId, onStageChange]);
+
+  // Confirmed but never started (e.g. confirmed before reports existed):
+  // start it now instead of waiting for nothing.
+  const [autoStarted, setAutoStarted] = useState(false);
+  const neverStarted = state?.stage === "confirmed" && !state.job && state.can_retry;
+  useEffect(() => {
+    if (!neverStarted || autoStarted) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setAutoStarted(true);
+    void retry();
+  }, [neverStarted, autoStarted, retry]);
 
   const reportsHref = `/b/${businessId}/reports`;
   if (current === "ready") {
@@ -105,6 +116,30 @@ export function ProcessingPanel({
     );
   }
   if (!WATCH.has(current)) return null;
+  // The job stopped answering (e.g. the server restarted): offer a fresh start.
+  const stalled = current === "processed" && state?.can_retry;
+  if (stalled) {
+    return (
+      <section className="card flex flex-col gap-3 px-5 py-5 sm:px-6" aria-live="polite">
+        <h2 className="text-lg font-semibold">This is taking longer than it should</h2>
+        <p className="text-sm text-fg-muted">
+          Working out your numbers stopped part way. Starting again usually fixes it.
+        </p>
+        <div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void retry()}
+            disabled={retrying}
+          >
+            {retrying ? <Spinner /> : null}
+            Start again
+          </button>
+        </div>
+        {error ? <Notice tone="error">{error}</Notice> : null}
+      </section>
+    );
+  }
   const progress = state?.job?.progress ?? 0;
   return (
     <section className="card px-5 py-5 sm:px-6" aria-live="polite">
