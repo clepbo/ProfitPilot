@@ -1,0 +1,14 @@
+{
+  "extraKnownMarketplaces": {
+    "proof": {
+      "source": {
+        "source": "github",
+        "repo": "IfeOlulesi/proof",
+        "ref": "f77a3183f16791d69a4246b76f43ecc5b91220d1"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "proof@proof": true
+  }
+}
