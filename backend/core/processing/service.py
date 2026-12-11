@@ -115,16 +115,28 @@ def start(upload: DataUpload, actor_id: uuid.UUID | None) -> Job:
     return job
 
 
+def stale_after() -> timedelta:
+    """A processing job older than its time limit plus a margin has died
+    (e.g. the server restarted mid-job) and may be started again."""
+    limit = int(getattr(settings, "PROCESS_TIME_LIMIT_SECONDS", 900))
+    return min(timedelta(seconds=limit + 120), timedelta(minutes=STALE_JOB_MINUTES))
+
+
 def can_retry(upload: DataUpload) -> bool:
     if upload.stage == UploadStage.FAILED:
         return True
+    if upload.stage == UploadStage.CONFIRMED:
+        # Confirmed but never started: confirmed before processing existed,
+        # or the start was lost. Starting is safe; a running job blocks it.
+        job = latest_job(upload)
+        return job is None or job.status not in {Job.Status.QUEUED, Job.Status.RUNNING}
     if upload.stage != UploadStage.PROCESSED:
         return False
     job = latest_job(upload)
     if job is None or job.status == Job.Status.FAILED:
         return True
     if job.status in {Job.Status.QUEUED, Job.Status.RUNNING}:
-        return job.created_at < timezone.now() - timedelta(minutes=STALE_JOB_MINUTES)
+        return job.created_at < timezone.now() - stale_after()
     return False
 
 

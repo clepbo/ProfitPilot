@@ -166,6 +166,27 @@ def test_failures_are_plain_and_can_be_retried(
     assert call(client, "POST", f"/b/{bid}/uploads/{uid}/processing").status_code == 409
 
 
+def test_confirmed_but_never_started_can_be_started(
+    owner: Any, s3: Any, settings: Any, django_capture_on_commit_callbacks: Any
+) -> None:
+    """Uploads confirmed before processing existed (or whose start was lost)
+    must not wait forever: they report can_retry and start on request."""
+    capture = django_capture_on_commit_callbacks
+    settings.AUTO_EXCLUDE_MAX_SHARE = 0.02
+    client, bid, uid, _ = _inspected_upload(
+        owner, s3, capture, fixture_bytes("restaurant_sample_clean.xlsx"), "clean.xlsx"
+    )
+    with mock.patch.object(service, "start"):
+        _confirm_mapping(client, capture, bid, uid, _mapping(client, bid, uid)["entries"])
+    waiting = call(client, "GET", f"/b/{bid}/uploads/{uid}/processing").json()
+    assert waiting["stage"] == "confirmed" and waiting["job"] is None
+    assert waiting["can_retry"] is True
+    with capture(execute=True):
+        started = call(client, "POST", f"/b/{bid}/uploads/{uid}/processing")
+    assert started.status_code == 200, started.content
+    assert call(client, "GET", f"/b/{bid}/uploads/{uid}/processing").json()["stage"] == "ready"
+
+
 def test_a_job_runs_once(
     owner: Any, s3: Any, settings: Any, django_capture_on_commit_callbacks: Any
 ) -> None:
