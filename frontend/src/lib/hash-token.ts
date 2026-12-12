@@ -11,6 +11,11 @@ export function tokenFromHash(hash: string): string {
   return new URLSearchParams(hash.replace(/^#/, "")).get("token") ?? "";
 }
 
+/** Another value from the fragment, such as the invited address on invite links. */
+export function fromHash(hash: string, key: string): string {
+  return new URLSearchParams(hash.replace(/^#/, "")).get(key) ?? "";
+}
+
 function subscribe(onChange: () => void): () => void {
   window.addEventListener("hashchange", onChange);
   return () => window.removeEventListener("hashchange", onChange);

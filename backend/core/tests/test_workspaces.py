@@ -13,6 +13,7 @@ from core.tests.auth_helpers import make_user, signed_in_client
 from core.tests.workspace_helpers import (
     call,
     invite_and_join,
+    link_part,
     owner_with_business,
 )
 from core.workspaces import tenancy
@@ -236,7 +237,7 @@ def test_invitation_only_works_for_the_invited_address() -> None:
         f"/b/{business['id']}/invitations",
         {"email": "invited@example.com", "role": "viewer"},
     ).json()["invite_link"]
-    token = link.split("#token=")[1]
+    token = link_part(link)
 
     stranger = signed_in_client(make_user("stranger@example.com"))
     assert call(stranger, "POST", "/invitations/accept", {"token": token}).status_code == 400
@@ -248,7 +249,9 @@ def test_invitation_only_works_for_the_invited_address() -> None:
     assert call(invited, "POST", "/invitations/accept", {"token": token}).status_code == 400
 
 
-def test_unverified_invitee_must_verify_first() -> None:
+def test_signed_in_unconfirmed_invitee_is_confirmed_by_the_link() -> None:
+    """Someone who signed up but never got the confirmation email can still
+    accept: the invitation link for their address confirms it."""
     _, owner_client, business = owner_with_business()
     link = call(
         owner_client,
@@ -256,9 +259,226 @@ def test_unverified_invitee_must_verify_first() -> None:
         f"/b/{business['id']}/invitations",
         {"email": "late@example.com", "role": "viewer"},
     ).json()["invite_link"]
-    client = signed_in_client(make_user("late@example.com", verified=False))
-    response = call(client, "POST", "/invitations/accept", {"token": link.split("#token=")[1]})
+    user = make_user("late@example.com", verified=False)
+    client = signed_in_client(user)
+    response = call(client, "POST", "/invitations/accept", {"token": link_part(link)})
+    assert response.status_code == 200, response.content
+    user.refresh_from_db()
+    assert user.email_verified
+    assert call(client, "GET", f"/b/{business['id']}").status_code == 200
+
+
+def test_unconfirmed_user_cannot_use_another_addresses_link() -> None:
+    _, owner_client, business = owner_with_business()
+    link = call(
+        owner_client,
+        "POST",
+        f"/b/{business['id']}/invitations",
+        {"email": "invited@example.com", "role": "viewer"},
+    ).json()["invite_link"]
+    user = make_user("other@example.com", verified=False)
+    client = signed_in_client(user)
+    response = call(client, "POST", "/invitations/accept", {"token": link_part(link)})
+    assert response.status_code == 400
+    user.refresh_from_db()
+    assert not user.email_verified
+
+
+# --- New people joining from the link ----------------------------------------
+
+
+def _invite(owner_client: Client, business_id: str, email: str, role: str = "analyst") -> str:
+    response = call(
+        owner_client, "POST", f"/b/{business_id}/invitations", {"email": email, "role": role}
+    )
+    assert response.status_code == 201, response.content
+    link: str = response.json()["invite_link"]
+    return link
+
+
+def _link_body(link: str, **extra: str) -> dict[str, str]:
+    return {"token": link_part(link), "email": link_part(link, "email"), **extra}
+
+
+def test_link_carries_the_invited_address() -> None:
+    _, owner_client, business = owner_with_business()
+    link = _invite(owner_client, business["id"], "New.Person@Example.com")
+    assert link_part(link, "email") == "new.person@example.com"
+
+
+def test_preview_shows_who_invited_them_without_signing_in() -> None:
+    _, owner_client, business = owner_with_business()
+    link = _invite(owner_client, business["id"], "new@example.com")
+    response = call(Client(), "POST", "/invitations/preview", _link_body(link))
+    assert response.status_code == 200, response.content
+    assert response.json() == {
+        "email": "new@example.com",
+        "business_name": "Acme Ltd",
+        "inviter_name": "Ada Owner",
+        "role": "analyst",
+        "has_account": False,
+    }
+    make_user("new@example.com")
+    assert call(Client(), "POST", "/invitations/preview", _link_body(link)).json()["has_account"]
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        {"token": "not-the-token"},
+        {"email": "someone.else@example.com"},
+    ],
+)
+def test_preview_and_join_need_the_real_token_and_address(tamper: dict[str, str]) -> None:
+    _, owner_client, business = owner_with_business()
+    link = _invite(owner_client, business["id"], "new@example.com")
+    body = {**_link_body(link), **tamper}
+    assert call(Client(), "POST", "/invitations/preview", body).status_code == 400
+    joined = call(
+        Client(),
+        "POST",
+        "/invitations/join",
+        {**body, "full_name": "New Person", "password": "correct horse battery staple 42"},
+    )
+    assert joined.status_code == 400
+    from core.models import User
+
+    assert not User.objects.filter(email__in=["new@example.com", "someone.else@example.com"])
+
+
+def test_new_person_sets_name_and_password_and_is_in() -> None:
+    from core.models import User
+
+    _, owner_client, business = owner_with_business()
+    link = _invite(owner_client, business["id"], "new@example.com", role="manager")
+    mail.outbox.clear()
+    client = Client()
+    response = call(
+        client,
+        "POST",
+        "/invitations/join",
+        _link_body(link, full_name="  Ọlá   Adé ", password="correct horse battery staple 42"),
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["id"] == business["id"]
+    assert response.json()["role"] == "manager"
+
+    user = User.objects.get(email="new@example.com")
+    assert user.full_name == "Ọlá Adé"
+    assert user.email_verified
+    assert user.check_password("correct horse battery staple 42")
+    # Signed in straight away, inside the business; no confirmation email.
+    assert call(client, "GET", f"/b/{business['id']}").status_code == 200
+    assert mail.outbox == []
+    # They can sign in again later with the password they chose.
+    login = Client().post(
+        "/api/auth/login",
+        {"email": "new@example.com", "password": "correct horse battery staple 42"},
+        content_type="application/json",
+    )
+    assert login.status_code == 200
+    with tenancy.scope(business_id=business["id"]):
+        assert AuditEvent.objects.filter(
+            business_id=business["id"], action="invitation.accepted", actor_id=user.pk
+        ).exists()
+
+
+def test_join_link_works_once() -> None:
+    _, owner_client, business = owner_with_business()
+    link = _invite(owner_client, business["id"], "new@example.com")
+    body = _link_body(link, full_name="New", password="correct horse battery staple 42")
+    assert call(Client(), "POST", "/invitations/join", body).status_code == 200
+    again = call(Client(), "POST", "/invitations/join", body)
+    assert again.status_code == 400
+
+
+def test_join_refuses_an_address_that_already_has_an_account() -> None:
+    """A link must never set the password of an existing account."""
+    _, owner_client, business = owner_with_business()
+    existing = make_user("taken@example.com")
+    link = _invite(owner_client, business["id"], "taken@example.com")
+    response = call(
+        Client(),
+        "POST",
+        "/invitations/join",
+        _link_body(link, full_name="Mallory", password="another strong passphrase 99"),
+    )
+    assert response.status_code == 409
+    existing.refresh_from_db()
+    assert existing.check_password("correct horse battery staple 42")
+    assert existing.full_name == "Ada Owner"
+
+
+@pytest.mark.parametrize(
+    ("full_name", "password"),
+    [
+        ("New Person", "short"),
+        ("New Person", "new@example.com"),
+        ("", "correct horse battery staple 42"),
+        ("Bad\x07Name", "correct horse battery staple 42"),
+    ],
+)
+def test_join_checks_name_and_password(full_name: str, password: str) -> None:
+    from core.models import User
+
+    _, owner_client, business = owner_with_business()
+    link = _invite(owner_client, business["id"], "new@example.com")
+    response = call(
+        Client(),
+        "POST",
+        "/invitations/join",
+        _link_body(link, full_name=full_name, password=password),
+    )
+    assert response.status_code in {400, 422}
+    assert not User.objects.filter(email="new@example.com").exists()
+    # The invitation is still usable after a failed attempt.
+    ok = call(
+        Client(),
+        "POST",
+        "/invitations/join",
+        _link_body(link, full_name="New", password="correct horse battery staple 42"),
+    )
+    assert ok.status_code == 200
+
+
+def test_join_needs_a_csrf_token() -> None:
+    _, owner_client, business = owner_with_business()
+    link = _invite(owner_client, business["id"], "new@example.com")
+    response = Client(enforce_csrf_checks=True).post(
+        "/api/invitations/join",
+        _link_body(link, full_name="New", password="correct horse battery staple 42"),
+        content_type="application/json",
+    )
     assert response.status_code == 403
+
+
+def test_inviter_is_told_when_the_email_did_not_go_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    from core.accounts import emails
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise OSError("provider said no")
+
+    _, owner_client, business = owner_with_business()
+    ok = call(
+        owner_client,
+        "POST",
+        f"/b/{business['id']}/invitations",
+        {"email": "a@example.com", "role": "viewer"},
+    )
+    assert ok.json()["email_sent"] is True
+    monkeypatch.setattr(emails, "deliver", refuse)
+    failed = call(
+        owner_client,
+        "POST",
+        f"/b/{business['id']}/invitations",
+        {"email": "b@example.com", "role": "viewer"},
+    )
+    assert failed.status_code == 201
+    assert failed.json()["email_sent"] is False
+    resent = call(
+        owner_client, "POST", f"/b/{business['id']}/invitations/{failed.json()['id']}/resend"
+    )
+    assert resent.json()["email_sent"] is False
 
 
 def test_invitee_sees_and_accepts_invitation_in_app_without_the_email() -> None:
@@ -320,7 +540,7 @@ def test_invitations_expire() -> None:
         Invitation.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
     client = signed_in_client(make_user("slow@example.com"))
     assert call(client, "GET", "/invitations").json() == []
-    token = link.split("#token=")[1]
+    token = link_part(link)
     assert call(client, "POST", "/invitations/accept", {"token": token}).status_code == 400
     listed = call(owner_client, "GET", f"/b/{business['id']}/members").json()["invitations"]
     assert listed[0]["expired"] is True
@@ -335,11 +555,11 @@ def test_resend_replaces_the_link_and_revoke_kills_it() -> None:
     second = call(owner_client, "POST", f"/b/{bid}/invitations/{first['id']}/resend").json()
     assert second["invite_link"] != first["invite_link"]
     client = signed_in_client(make_user("r@example.com"))
-    old = first["invite_link"].split("#token=")[1]
+    old = link_part(first["invite_link"])
     assert call(client, "POST", "/invitations/accept", {"token": old}).status_code == 400
 
     assert call(owner_client, "DELETE", f"/b/{bid}/invitations/{first['id']}").status_code == 204
-    new = second["invite_link"].split("#token=")[1]
+    new = link_part(second["invite_link"])
     assert call(client, "POST", "/invitations/accept", {"token": new}).status_code == 400
 
 

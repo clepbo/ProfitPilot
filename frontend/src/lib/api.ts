@@ -310,7 +310,16 @@ export type Invitation = {
   expired: boolean;
 };
 
-export type CreatedInvitation = Invitation & { invite_link: string };
+export type CreatedInvitation = Invitation & { invite_link: string; email_sent: boolean };
+
+/** What an invitation link is for, shown before the person signs in. */
+export type InvitePreview = {
+  email: string;
+  business_name: string;
+  inviter_name: string;
+  role: Role;
+  has_account: boolean;
+};
 
 export type MyInvitation = {
   id: number;
@@ -375,6 +384,13 @@ export const workspaces = {
   saveProfile: (id: string, body: ProfileFields) =>
     apiRequest<BusinessProfile>(b(id, "/profile"), { method: "PUT", body }),
   myInvitations: () => apiRequest<MyInvitation[]>("/api/invitations"),
+  previewInvite: (token: string, email: string) =>
+    apiRequest<InvitePreview>("/api/invitations/preview", {
+      method: "POST",
+      body: { token, email },
+    }),
+  joinWithInvite: (body: { token: string; email: string; full_name: string; password: string }) =>
+    apiRequest<Business>("/api/invitations/join", { method: "POST", body }),
   acceptToken: (token: string) =>
     apiRequest<Business>("/api/invitations/accept", { method: "POST", body: { token } }),
   accept: (invitationId: number) =>

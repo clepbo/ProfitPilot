@@ -67,24 +67,29 @@ def deliver(to: str, subject: str, text: str, html: str) -> None:
     message.send(fail_silently=False)
 
 
-def send(to: str, template: str, context: dict[str, Any]) -> None:
+def send(to: str, template: str, context: dict[str, Any]) -> bool:
     """Render and send one email, inline or through the worker.
 
     A failed inline send is logged and swallowed: the caller's action (sign-up,
     reset request, ...) has already happened, the person can ask for the email
     again, and a 500 here would also reveal which addresses exist. The global
-    hourly cap protects the provider quota from abuse."""
+    hourly cap protects the provider quota from abuse.
+
+    Returns True when the email was handed to the provider (or queued for the
+    worker), False when it was not, so a caller can offer another way."""
     if not ratelimit.email_quota_available():
         logger.error("email not sent: EMAIL_HOURLY_LIMIT reached (template=%s)", template)
-        return
+        return False
     subject, text, html = render(template, context)
     if settings.EMAIL_DELIVERY == "celery":
         from core.tasks import send_email
 
         send_email.delay(to, subject, text, html)
-    else:
-        try:
-            deliver(to, subject, text, html)
-        except Exception:
-            # The recipient is left out of the log on purpose (personal data).
-            logger.exception("email not sent: delivery failed (template=%s)", template)
+        return True
+    try:
+        deliver(to, subject, text, html)
+    except Exception:
+        # The recipient is left out of the log on purpose (personal data).
+        logger.exception("email not sent: delivery failed (template=%s)", template)
+        return False
+    return True
