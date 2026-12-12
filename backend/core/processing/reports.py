@@ -9,7 +9,7 @@ from core.models import Business, ReportFact, ReportRun
 from core.processing import coverage, periods
 from core.processing.service import context_for, processing_module
 from modules import base
-from modules.processing import FactReader, ProcessContext, ReportQuery
+from modules.processing import FactReader, Faq, ProcessContext, ReportQuery
 
 WEEKDAYS = {"monday": 0, "sunday": 6, "saturday": 5}
 
@@ -105,6 +105,8 @@ def build(
         week_start=starts,
     )
     sections = processor.report(facts, query, ctx)
+    ask = getattr(processor, "faq", None)
+    questions: list[Faq] = ask(sections, query, ctx) if callable(ask) else []
     return {
         "run": {
             "id": str(run.id),
@@ -133,6 +135,7 @@ def build(
         "notes": [str(n) for n in run.meta.get("notes", []) if isinstance(n, str)],
         "sections": [s.to_json() for s in sections],
         "definitions": processor.metric_definitions(),
+        "faq": [q.to_json() for q in questions],
     }
 
 

@@ -11,6 +11,7 @@ from modules.processing import (
     Dataset,
     DetailTable,
     FactReader,
+    Faq,
     Metric,
     ProcessContext,
     ReportQuery,
@@ -375,3 +376,59 @@ DEFINITIONS = {
     "count_difference": "Count differences: counted quantity minus the expected (system) "
     "quantity at the latest count, valued at standard cost. Negative means stock is missing.",
 }
+
+
+# --- owner questions (modules/faq.py) -----------------------------------------------
+
+
+def _faq_waste(a: Any) -> Faq | None:
+    m = a.metric("inventory", "waste")
+    usage = a.table("inventory", "usage")
+    if m is None or not m.value:
+        return None
+    answer = f"You wasted {money(m.value, a.cur)} of stock in {a.period}."
+    worst = [r for r in (usage.rows if usage else []) if r.get("waste_value")][:3]
+    if worst:
+        answer += (
+            " Most of it was "
+            + ", ".join(f"{r['label']} ({money(r['waste_value'], a.cur)})" for r in worst)
+            + "."
+        )
+    return Faq("waste", "How much stock am I wasting?", answer, "inventory")
+
+
+def _faq_low(a: Any) -> Faq | None:
+    t = a.table("inventory", "low_stock")
+    if a.section("inventory") is None or a.metric("inventory", "low_stock") is None:
+        return None
+    if t is None:
+        return Faq(
+            "low_stock",
+            "Is anything about to run out?",
+            "No. Nothing is at or below its reorder level at the latest count.",
+            "inventory",
+        )
+    names = ", ".join(str(r["label"]) for r in t.rows[:4])
+    return Faq(
+        "low_stock",
+        "Is anything about to run out?",
+        f"{plural(len(t.rows), 'item')} at or below the reorder level: {names}"
+        + (" and more." if len(t.rows) > 4 else "."),
+        "inventory",
+    )
+
+
+def _faq_suppliers(a: Any) -> Faq | None:
+    t = a.table("inventory", "suppliers")
+    if t is None:
+        return None
+    top = t.rows[0]
+    return Faq(
+        "suppliers",
+        "Which supplier do I spend the most with?",
+        f"{top['label']}: {money(top['amount'], a.cur)} in {a.period}.",
+        "inventory",
+    )
+
+
+FAQ_ASKERS = (_faq_waste, _faq_low, _faq_suppliers)

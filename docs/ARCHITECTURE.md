@@ -16,8 +16,8 @@ The short version for day-to-day work is [ARCHITECTURE_ESSENTIALS.md](ARCHITECTU
 | Background jobs | **Celery + Redis** | Mature retries, timeouts, separate queues for heavy work (processing, PDF) and light work (file inspection). |
 | File storage | **S3-compatible object storage** (Cloudflare R2 hosted, SeaweedFS locally) | Raw uploads, cleaned Parquet snapshots and exported PDFs. Private bucket, short-lived signed URLs only. |
 | Frontend | **Next.js (React, TypeScript) + Tailwind + Apache ECharts** | ECharts covers KPI trends, comparisons and drill-down well. The same chart components are reused for the PDF (see §4). |
-| PDF export | **Playwright (headless Chromium) in a worker**, printing a dedicated report page | PDF looks exactly like the dashboard, with no second charting stack to maintain. |
-| Excel export | **XlsxWriter** | Summary and data exports. |
+| PDF export | **ReportLab**, rendered on request (section 5) | No browser on the host and nothing kept in storage; draws its own simple charts. (Was: Playwright printing a report page.) |
+| Excel export | **openpyxl** (already used to read uploads) | Summary, questions, a sheet per section with native charts. |
 | Local dev / deploy | **Docker Compose** locally. Until launch: Next.js on **Vercel**, API and worker on **Render** (Docker), **Render Key Value** for Redis, **Neon** for Postgres, **Cloudflare R2** for files | Everything runs in Docker, so the host can change later. See [DEPLOYMENT.md](DEPLOYMENT.md). |
 
 **Alternative considered and rejected:** an all-TypeScript stack (Next.js + Prisma + BullMQ). Fewer languages, but the validation and analytics code would be noticeably weaker than pandas/Pandera/DuckDB, and the data engine is the heart of this product.
@@ -203,16 +203,15 @@ Saved datasets: each processed upload creates a new `DatasetVersion`. **[Open]**
 
 ---
 
-## 5. PDF export
+## 5. Report exports (PDF and Excel) and owner questions
 
-1. User clicks **Export PDF** with the current period and filters. API creates an `Export` row and queues a task on the `exports` queue.
-2. The worker launches headless Chromium (Playwright) and opens `frontend /print/reports/{report_run_id}?filters=...` with a single-use token valid ~2 minutes, scoped to that business and report.
-3. The print page renders the same ECharts components as the dashboard, in a print layout: cover (business name, reporting period, generation date), executive summary, KPI sections, and an appendix of metric definitions from `metric_definitions()`, including "unavailable" notes for profit metrics when cost data is insufficient.
-4. `page.pdf()` output is stored at `businesses/{id}/exports/...`; the user gets a signed download link and the export appears in report history.
+**How it is built (M7, 2026-12-12).** Code: `backend/core/exports/` (industry-neutral), `backend/modules/faq.py`; UI in `frontend/src/components/reports/ReportsPage.tsx`.
 
-Excel export runs as a similar task with XlsxWriter (summary sheet + metric tables).
-
-**Fallback:** if running Chromium on the chosen host is a problem, switch to WeasyPrint with server-rendered charts. More work to keep visuals consistent, so it's the second choice.
+- **Same payload as the page.** `GET /b/{id}/reports/latest/export` and `/reports/{run_id}/export` take the report query (`period`, `anchor`/`start`/`end`, `outlet`) plus `format=pdf|xlsx`, build the report with `core.processing.reports.build` and draw it. No figure is recomputed, so an export always matches the screen. `Perm.VIEW_REPORTS`, its own rate limit (`exports-user`, 60 an hour), audit `report.exported` (format, period), `Cache-Control: no-store`. The page links to the run and resolved period on screen.
+- **PDF** (`core/exports/pdf.py`, ReportLab): cover band (business, period, compared period, generation time), coverage line and notes, key-figure tiles with coloured changes, "In one line" (every section verdict), then per section a coloured band, verdict box (tone colour), figure tiles, trend bar chart, share bar chart (fixed categorical colours, value and share labels), up to three tables (10 rows, zebra, coloured changes), then "Questions you might ask", "More you can see", metric definitions and the data source line. Fonts: DejaVu Sans (`fonts-dejavu-core` in the image) for currency signs such as ₦; falls back to ReportLab's Vera with the currency code. Text from the data is escaped before ReportLab's markup parser.
+- **Excel** (`core/exports/xlsx.py`, openpyxl): Summary (key figures, coloured verdicts), Questions, one sheet per section (figures with previous period and change, every table in full, the trend as rows, native bar charts, coloured tab), How it's worked out. Numbers stay numbers with formats. Every text cell goes through `neutralize_formula()`.
+- **Owner questions (FAQ).** Each report payload has `faq: [{key, question, answer, topic}]`, shown at the end of the page and of both exports. A module may implement `faq(sections, query, ctx)` (optional in the contract); `modules/faq.py` gives `Ask` helpers and `COMMERCE_ASKERS` (sales total, profit, best and slow sellers, top category, busiest weekday, peak day, average order, channels and payments, cancellations, returning and best customers, best outlet, spending, missing costs), and restaurant adds stock questions (waste, running low, top supplier). Answers only restate numbers already in the sections, in the business's words ("menu item", "outlet"); when data can't answer (e.g. profit under the 95% guard) the answer says what's needed. No AI writes numbers.
+- **Decision (2026-12-12): rendered on request, not stored.** One report renders in well under a second, so the file is streamed back directly instead of a queued job writing to storage. That keeps R2 inside its free tier and needs no Chromium on the host, which is why ReportLab replaced the earlier Playwright plan (the PDF draws its own simple charts rather than reusing the web charts). Export history with signed links (issue #55) is therefore not built; if it is wanted, store the rendered bytes under `businesses/{id}/exports/` and list them.
 
 ---
 
