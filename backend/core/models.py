@@ -206,8 +206,9 @@ class Membership(TenantModel):
 
 class Invitation(TenantModel):
     """An invitation to join a business. Only a hash of the link's token is
-    stored. It can be accepted only by a signed-in, verified user whose email
-    is the invited address, so a forwarded link is useless to anyone else."""
+    stored. It can be accepted only by someone signed in with the invited
+    address, or by a newcomer setting up an account for exactly that address
+    from the link, so a forwarded link never adds anyone else."""
 
     id = models.BigAutoField(primary_key=True)
     email = models.EmailField(max_length=254)
