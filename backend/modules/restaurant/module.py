@@ -7,6 +7,7 @@ from typing import Any
 
 from modules import commerce, faq
 from modules.base import FieldSpec, Industry, ProfileQuestion, TableSpec
+from modules.dashboards import DashboardPage, Widget
 from modules.processing import (
     Dataset,
     FactReader,
@@ -534,6 +535,24 @@ QUESTIONS: tuple[ProfileQuestion, ...] = (
     *commerce.TAX_QUESTIONS,
 )
 
+STOCK_PAGE = DashboardPage(
+    "stock",
+    "Stock",
+    "stock",
+    "inventory",
+    (
+        Widget("kpi", "inventory.purchases", span=3),
+        Widget("kpi", "inventory.stock_used", span=3),
+        Widget("kpi", "inventory.waste", span=3),
+        Widget("kpi", "inventory.low_stock", span=3),
+        Widget("columns", "inventory.purchase_trend", "Stock bought over time", span=7),
+        Widget("ranking", "inventory.suppliers", "Spend by supplier", "amount", span=5),
+        Widget("table", "inventory.low_stock", "Running low", span=12),
+        Widget("table", "inventory.usage", "What was used and wasted", "waste_value", span=12),
+        Widget("table", "inventory.differences", "Counts that didn't match", "value", span=12),
+    ),
+)
+
 SCHEMA = commerce.CommerceSchema(words=commerce.Words(product="menu item", products="menu items"))
 
 
@@ -589,6 +608,10 @@ class RestaurantModule:
     def faq(self, sections: list[Section], query: ReportQuery, ctx: ProcessContext) -> list[Faq]:
         words = commerce.with_terms(SCHEMA, ctx).words
         return faq.build((*faq.COMMERCE_ASKERS, *inventory.FAQ_ASKERS), sections, query, ctx, words)
+
+    def dashboards(self, ctx: ProcessContext) -> list[DashboardPage]:
+        pages = commerce.dashboard_pages(SCHEMA, ctx, items_title="Menu")
+        return [*pages, STOCK_PAGE]
 
 
 module = RestaurantModule()

@@ -5,6 +5,7 @@
  */
 
 import { apiRequest, type Job } from "./api";
+import type { DashboardPage } from "./dashboards";
 
 export type Unit = "money" | "count" | "percent" | "number" | "days";
 
@@ -91,6 +92,8 @@ export type Report = {
   sections: Section[];
   definitions: Record<string, string>;
   faq: Faq[];
+  /** Interactive pages for the business's industry (M6). */
+  dashboards?: DashboardPage[];
 };
 
 /** A question an owner might ask, answered from the report's own numbers. */
