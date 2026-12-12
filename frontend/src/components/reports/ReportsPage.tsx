@@ -286,7 +286,10 @@ function CoverageBar({ report, base, canFix }: { report: Report; base: string; c
         </span>
       ) : null}
       {partial && canFix ? (
-        <Link href={`${base}/data/${report.run.upload_id}`} className="link ml-auto font-medium">
+        <Link
+          href={`${base}/data/${report.run.upload_id}/edit`}
+          className="link ml-auto font-medium"
+        >
           Fix them
         </Link>
       ) : null}

@@ -44,6 +44,7 @@ BODY = {
     "exclude_error_rows": True,
     "industry": "retail",
     "answers": {},
+    "changes": [],
 }
 
 

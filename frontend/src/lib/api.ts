@@ -753,6 +753,97 @@ export const validation = {
     up(id, `/${uploadId}/validation/rows-to-fix.xlsx`),
 };
 
+// --- In-app data editor ---------------------------------------------------------
+
+export type EditorField = { key: string; label: string; type: FieldType; required: boolean };
+
+export type EditorSheet = {
+  file_id: string;
+  file_name: string;
+  sheet: string;
+  table: string;
+  table_label: string;
+  row_count: number;
+  rows_to_fix: number;
+  changed_rows: number;
+  /** A "rows to fix" file sent back with corrections. */
+  corrections: boolean;
+  fields: EditorField[];
+};
+
+export type EditorOverview = {
+  stage: UploadStage;
+  can_edit: boolean;
+  blocked_reason: string;
+  /** The data check is running again (after a save). */
+  checking: boolean;
+  rows_to_fix: number;
+  rows_to_fix_listed: number;
+  rows: number;
+  edited_rows: number;
+  removed_rows: number;
+  sheets: EditorSheet[];
+};
+
+export type EditorCell = string | number | boolean | null;
+
+export type EditorRow = {
+  file_id: string;
+  sheet: string;
+  row: number;
+  where: string;
+  table: string;
+  values: Record<string, EditorCell>;
+  problems: { field: string; message: string; suggestion: string }[];
+  /** Fields changed in the app. */
+  edited: string[];
+  removed: boolean;
+};
+
+export type EditorView = "fix" | "all" | "changed";
+
+export type EditorPage = {
+  view: EditorView;
+  rows: EditorRow[];
+  total: number;
+  page: number;
+  pages: number;
+  listed_all: boolean;
+};
+
+export type RowChange = {
+  file_id: string;
+  sheet: string;
+  row: number;
+  values?: Record<string, string | null>;
+  removed?: boolean;
+  undo?: boolean;
+};
+
+export const editor = {
+  overview: (id: string, uploadId: string) =>
+    apiRequest<EditorOverview>(up(id, `/${uploadId}/editor`)),
+  rows: (
+    id: string,
+    uploadId: string,
+    query: { view: EditorView; page: number; file_id?: string; sheet?: string; q?: string },
+  ) => {
+    const params = new URLSearchParams({ view: query.view, page: String(query.page) });
+    if (query.file_id) params.set("file_id", query.file_id);
+    if (query.sheet) params.set("sheet", query.sheet);
+    if (query.q) params.set("q", query.q);
+    return apiRequest<EditorPage>(up(id, `/${uploadId}/editor/rows?${params.toString()}`));
+  },
+  save: (id: string, uploadId: string, changes: RowChange[]) =>
+    apiRequest<{ edited: number; removed: number; undone: number }>(
+      up(id, `/${uploadId}/editor/changes`),
+      { method: "POST", body: { changes } },
+    ),
+  undoAll: (id: string, uploadId: string) =>
+    apiRequest<{ undone: number }>(up(id, `/${uploadId}/editor/undo-all`), { method: "POST" }),
+  downloadUrl: (id: string, uploadId: string) => up(id, `/${uploadId}/editor/download.xlsx`),
+};
+
 /**
  * Send a file straight to storage with the short-lived signed URL the API
  * gave us. XMLHttpRequest rather than fetch, because only it reports upload

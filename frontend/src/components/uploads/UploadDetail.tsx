@@ -206,7 +206,19 @@ export function UploadDetail() {
           <QualityReport businessId={business.id} uploadId={upload.id} onStageChange={load} />
         ) : null}
 
-        <Panel title={checked ? "Files in this upload" : "Your files"}>
+        <Panel
+          title={checked ? "Files in this upload" : "Your files"}
+          actions={
+            checked && upload.stage !== "processed" ? (
+              <Link
+                href={`/b/${business.id}/data/${upload.id}/edit`}
+                className="btn btn-ghost btn-sm"
+              >
+                Edit the data
+              </Link>
+            ) : undefined
+          }
+        >
           <div className="flex flex-col gap-4">
             {files.length === 0 && sending.length === 0 ? (
               editable ? (

@@ -508,6 +508,43 @@ class ValidationIssue(TenantModel):
         return f"{self.severity} {self.code} at {self.sheet}:{self.row}"
 
 
+# --- Edits made in the app ---------------------------------------------------------
+#
+# Owners can fix or adjust rows in the in-app editor instead of editing the
+# file and uploading it again. The uploaded file itself is never changed: an
+# edit is a layer on top of one row of one sheet, applied by the validation
+# engine whenever the sheet is read (data check, processing, the download of
+# the corrected data). Saving edits runs the data check again, so reports
+# follow. Every save is in the audit log with the values typed.
+
+
+class RowEdit(TenantModel):
+    """One row as the person changed it: new text for some of its mapped
+    fields, or the whole row taken out of the data."""
+
+    id = models.BigAutoField(primary_key=True)
+    upload = models.ForeignKey(DataUpload, on_delete=models.CASCADE, related_name="+")
+    file = models.ForeignKey(SourceFile, on_delete=models.CASCADE, related_name="+")
+    sheet = models.CharField(max_length=255)
+    # The row number as the person sees it in Excel (CSV: the line number).
+    row = models.PositiveIntegerField()
+    # Field key -> the text typed ("" for a cell emptied on purpose).
+    values = models.JSONField(default=dict, blank=True)
+    removed = models.BooleanField(default=False)
+    edited_by_id = models.UUIDField(null=True, blank=True)
+    edited_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantModel.Meta):
+        constraints: ClassVar = [
+            models.UniqueConstraint(
+                fields=["upload", "file", "sheet", "row"], name="rowedit_one_per_row"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"edit {self.sheet} row {self.row}"
+
+
 # --- Processing and reports (M5) ----------------------------------------------------
 #
 # Confirming an upload's data check starts processing: the confirmed mapping
