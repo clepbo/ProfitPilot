@@ -199,6 +199,17 @@ Code: `backend/core/processing/` (industry-neutral), `backend/modules/processing
 - **Immutability.** `DatasetVersion` refuses `UPDATE` with a database trigger; all three tables are tenant tables with RLS.
 - **Decision (2026-12-10).** Reports use the latest processed upload's run; uploads are not combined yet (open question 3). Source files stay in storage and are reproducible from the recorded checksums, so no Parquet snapshot is written for the MVP.
 
+### How it is built (in-app data editor)
+
+Code: `backend/core/validation/edits.py` and `editor_api.py`, model `RowEdit`; UI `frontend/src/components/uploads/DataEditor.tsx` at `/b/{id}/data/{upload}/edit` (owner's request 2026-12-12: fix rows the data check can't use inside the app, adjust any row, download the corrected data).
+
+- **Edits are a layer, never a file change.** A `RowEdit(upload, file, sheet, row, values, removed)` holds the text typed for some mapped fields of one row, or marks the row removed. `validation.tasks.sheet_inputs` passes each sheet's edits to the engine (`SheetInput.edits`/`removed`), which applies them while reading. So the data check, processing and the download read the same edited rows; `summary.edited`/`summary.removed` count them. The uploaded file is untouched and its checksum still matches. Edits survive a file being added; they go with their file when it is removed or replaced.
+- **Checked as typed.** Number and date fields must parse (422 with the row and field otherwise). Dates are stored as year-month-day so an edit can't change how the rest of a sheet's dates are read. Blank is allowed (the data check decides whether the field may be empty). Up to 1,000 rows per save, 20,000 edited rows per upload, 500 characters per cell.
+- **Save → check → reports.** Saving (`POST .../editor/changes`) or `undo-all` needs the upload mapped and not `processed` (locked while processing), refuses while a data check runs, sends the upload back to `mapped` and starts the data check. If the person had confirmed the previous check, their choice carries over (`ValidationRun.decisions["carry"]`): when no more rows need fixing than before, the run is confirmed with the same leave-out and category merges and processing follows without a click. Otherwise the upload waits on the data check screen as usual.
+- **Views.** `GET .../editor/rows?view=fix` lists rows needing correction from `ValidationRun.fix_rows` (already edited values, problems per cell; no file read). `view=all|changed` streams one mapped sheet from storage (50 rows a page, optional search, rate-limited) with edits applied and problem rows marked.
+- **Download.** `GET .../editor/download.xlsx`: every mapped sheet with all its original columns, edits applied and shaded, removed rows left out, rows corrected through a rows-to-fix file put back in place; every text cell passes `neutralize_formula`.
+- **Who and audit.** `Perm.MANAGE_DATASETS`; tenant table with RLS; fingerprint of the `DatasetVersion` includes a digest of the edits. Audit `upload.rows_edited` (counts and the first 50 changes with the values typed) and `upload.edits_undone`.
+
 Saved datasets: each processed upload creates a new `DatasetVersion`. **[Open]** Combining several uploads (e.g. one file per month) into one history needs merge rules; until then the latest upload's run is the report.
 
 ---
