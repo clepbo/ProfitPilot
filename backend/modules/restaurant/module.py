@@ -7,6 +7,7 @@ from typing import Any
 
 from modules import commerce
 from modules.base import FieldSpec, Industry, ProfileQuestion, TableSpec
+from modules.dashboards import DashboardPage, Widget
 from modules.processing import (
     Dataset,
     FactReader,
@@ -533,6 +534,24 @@ QUESTIONS: tuple[ProfileQuestion, ...] = (
     *commerce.TAX_QUESTIONS,
 )
 
+STOCK_PAGE = DashboardPage(
+    "stock",
+    "Stock",
+    "stock",
+    "inventory",
+    (
+        Widget("kpi", "inventory.purchases", span=3),
+        Widget("kpi", "inventory.stock_used", span=3),
+        Widget("kpi", "inventory.waste", span=3),
+        Widget("kpi", "inventory.low_stock", span=3),
+        Widget("columns", "inventory.purchase_trend", "Stock bought over time", span=7),
+        Widget("ranking", "inventory.suppliers", "Spend by supplier", "amount", span=5),
+        Widget("table", "inventory.low_stock", "Running low", span=12),
+        Widget("table", "inventory.usage", "What was used and wasted", "waste_value", span=12),
+        Widget("table", "inventory.differences", "Counts that didn't match", "value", span=12),
+    ),
+)
+
 SCHEMA = commerce.CommerceSchema(words=commerce.Words(product="menu item", products="menu items"))
 
 
@@ -584,6 +603,10 @@ class RestaurantModule:
 
     def metric_definitions(self) -> dict[str, str]:
         return {**commerce.definitions(SCHEMA), **inventory.DEFINITIONS}
+
+    def dashboards(self, ctx: ProcessContext) -> list[DashboardPage]:
+        pages = commerce.dashboard_pages(SCHEMA, ctx, items_title="Menu")
+        return [*pages, STOCK_PAGE]
 
 
 module = RestaurantModule()

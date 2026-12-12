@@ -199,6 +199,14 @@ Code: `backend/core/processing/` (industry-neutral), `backend/modules/processing
 - **Immutability.** `DatasetVersion` refuses `UPDATE` with a database trigger; all three tables are tenant tables with RLS.
 - **Decision (2026-12-10).** Reports use the latest processed upload's run; uploads are not combined yet (open question 3). Source files stay in storage and are reproducible from the recorded checksums, so no Parquet snapshot is written for the MVP.
 
+### How it is built (M6: interactive dashboards)
+
+Code: `backend/modules/dashboards.py` (layout contract), `commerce.dashboard_pages` (pages every selling business gets), each module's optional `dashboards(ctx)`; UI in `frontend/src/components/dashboards/` (`/b/{id}/dashboards`).
+
+- **No second set of numbers.** A dashboard page is a layout of widgets that point at figures the report already holds (`"<section>.<metric|series|table>"`). The report response carries `dashboards`: the pages for this business, with widgets the data can't fill already dropped. A page with nothing to draw shows its section's "missing" message instead.
+- **Pages by business type.** The module picks the pages and words: every seller gets Sales overview, Performance, Customers (Clients for services, Guests for hospitality, Buyers for wholesale), what they sell (Menu for restaurants, Services, Products), and Profit and costs; restaurants also get Stock. Profile answers shape them (one location: Performance leads with the week rather than an outlet comparison). A module without a layout gets one page per section.
+- **Interaction.** Period and outlet filters scope every chart and refetch the report; clicking a month or week on a trend zooms into it; clicking an outlet shows only that outlet; clicking a category slice narrows that page's rankings and tables in the browser (`highlight`, `full`); "Back to …" undoes the last step. Every chart has a hover/keyboard readout and a table view. Trends cover only the days the data reaches, so a year with data from June doesn't open with empty months.
+- **Charts.** Plain SVG, no chart library. Single series in the brand green; splits use six categorical colours in fixed order (`--series-1..6` in `globals.css`, light and dark sets validated for colour-blind separation), coloured by name, never by rank; more than five slices fold into "Other".
 ### How it is built (in-app data editor)
 
 Code: `backend/core/validation/edits.py` and `editor_api.py`, model `RowEdit`; UI `frontend/src/components/uploads/DataEditor.tsx` at `/b/{id}/data/{upload}/edit` (owner's request 2026-12-12: fix rows the data check can't use inside the app, adjust any row, download the corrected data).

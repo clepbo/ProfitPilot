@@ -12,6 +12,10 @@ A module implements `ProcessingModule` alongside `modules.base.IndustryModule`:
     report(facts, query, ctx) -> list[Section]      pure: facts for a period in, sections out
     metric_definitions() -> dict[str, str]          plain-language definitions
 
+Optional: `dashboards(ctx) -> list[DashboardPage]` lays out the interactive
+pages for the industry (M6, modules/dashboards.py). Without it, every section
+becomes a page of its own.
+
 Nothing here knows about any industry. Rules that apply to every module:
   - Never present revenue as profit. Profit figures need cost data for at
     least PROFIT_GUARD_COVERAGE of revenue; below that they are unavailable,
