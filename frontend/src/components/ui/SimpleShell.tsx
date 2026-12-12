@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Logo } from "./Logo";
+import { ThemeSwitch } from "./ThemeSwitch";
 
 /** Frame for signed-in pages outside a business: the picker and the account page. */
 export function SimpleShell({
@@ -25,6 +26,9 @@ export function SimpleShell({
             <Link href="/account" className="btn btn-ghost px-3">
               Account
             </Link>
+            <span className="ml-2">
+              <ThemeSwitch compact />
+            </span>
           </nav>
         </div>
       </header>

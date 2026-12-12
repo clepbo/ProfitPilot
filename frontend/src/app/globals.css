@@ -1,9 +1,13 @@
 @import "tailwindcss";
 
+/* dark: follows the theme switch (src/lib/theme.ts), not only the OS setting. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /*
  * ProfitPilot design tokens. Surfaces and text read CSS variables, so every
  * component follows light and dark mode without its own dark: classes.
  * Brand colour: emerald (growth, profit). Neutrals: slate.
+ * <html data-theme> is set before first paint by THEME_SCRIPT (src/lib/theme.ts).
  */
 
 :root {
@@ -35,31 +39,29 @@
   --chart-fill: rgb(16 185 129 / 0.14);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #070b14;
-    --surface: #0f1626;
-    --surface-muted: #141d30;
-    --border: #1e293b;
-    --border-strong: #334155;
-    --fg: #e5ebf4;
-    --fg-muted: #8a99b2;
-    --ring: rgb(52 211 153 / 0.35);
-    --sidebar: #0a101d;
-    --sidebar-hover: #131c2f;
-    --sidebar-active: #18243c;
-    --sidebar-border: #172036;
-    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
-    --series-1: #338ced;
-    --series-2: #e76624;
-    --series-3: #00a888;
-    --series-4: #d28e05;
-    --series-5: #e24d8b;
-    --series-6: #0aac23;
-    --series-other: #4f5d73;
-    --chart-line: #34d399;
-    --chart-fill: rgb(52 211 153 / 0.16);
-  }
+:root[data-theme="dark"] {
+  --bg: #070b14;
+  --surface: #0f1626;
+  --surface-muted: #141d30;
+  --border: #1e293b;
+  --border-strong: #334155;
+  --fg: #e5ebf4;
+  --fg-muted: #8a99b2;
+  --ring: rgb(52 211 153 / 0.35);
+  --sidebar: #0a101d;
+  --sidebar-hover: #131c2f;
+  --sidebar-active: #18243c;
+  --sidebar-border: #172036;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-other: #4f5d73;
+  --chart-line: #34d399;
+  --chart-fill: rgb(52 211 153 / 0.16);
 }
 
 @theme inline {
@@ -93,7 +95,11 @@
 }
 
 html {
-  color-scheme: light dark;
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 body {
