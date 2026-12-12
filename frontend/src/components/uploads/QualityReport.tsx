@@ -184,6 +184,7 @@ function DataCheck({
   const done = handled(summary);
   const impact = impactText(summary.impact, business.currency);
   const fixUrl = api.rowsToFixUrl(businessId, uploadId);
+  const editUrl = `/b/${businessId}/data/${uploadId}/edit`;
   const [merge, setMerge] = useState<Record<string, boolean>>({});
   const { errors, received } = summary.totals;
   const confirmed = Boolean(state.confirmed_at);
@@ -235,6 +236,7 @@ function DataCheck({
           received={received}
           impact={impact}
           fixUrl={fixUrl}
+          editUrl={editUrl}
         />
       ) : null}
 
@@ -270,17 +272,24 @@ function DataCheck({
                       filters={card.download}
                     />
                   </div>
-                  <a
-                    className="btn btn-ghost btn-sm"
-                    href={
-                      card.kind === "errors"
-                        ? fixUrl
-                        : api.issuesCsvUrl(businessId, uploadId, card.download)
-                    }
-                    download
-                  >
-                    {card.kind === "errors" ? "Download rows to fix" : "Download the rows"}
-                  </a>
+                  <span className="flex flex-wrap gap-1">
+                    {card.kind === "errors" ? (
+                      <Link className="btn btn-secondary btn-sm" href={editUrl}>
+                        Fix them here
+                      </Link>
+                    ) : null}
+                    <a
+                      className="btn btn-ghost btn-sm"
+                      href={
+                        card.kind === "errors"
+                          ? fixUrl
+                          : api.issuesCsvUrl(businessId, uploadId, card.download)
+                      }
+                      download
+                    >
+                      {card.kind === "errors" ? "Download rows to fix" : "Download the rows"}
+                    </a>
+                  </span>
                 </div>
               )}
             </li>
@@ -324,8 +333,12 @@ function DataCheck({
                 We&apos;ll leave out {errors.toLocaleString()} {errors === 1 ? "row" : "rows"} (
                 {percent(errors, received)}
                 {impact?.worth ? `, ${impact.worth}` : ""}). Your reports won&apos;t include{" "}
-                {errors === 1 ? "it" : "them"}. To fix them, download the rows, correct the red
-                cells and add the file here with <strong>Add more files</strong>.
+                {errors === 1 ? "it" : "them"}. To fix them, use{" "}
+                <Link className="link" href={editUrl}>
+                  Fix them here
+                </Link>{" "}
+                and correct the red cells, or download the rows and add the corrected file with{" "}
+                <strong>Add more files</strong>.
                 {impact?.warning ? (
                   <span className="mt-1 block text-amber-800 dark:text-amber-200">
                     {impact.warning}
@@ -347,12 +360,14 @@ function Outcome({
   received,
   impact,
   fixUrl,
+  editUrl,
 }: {
   state: Validation;
   errors: number;
   received: number;
   impact: ReturnType<typeof impactText>;
   fixUrl: string;
+  editUrl: string;
 }) {
   const merged = state.decisions?.merge_categories ?? [];
   if (!state.exclude_error_rows && merged.length === 0) return null;
@@ -364,9 +379,12 @@ function Outcome({
             We left out {errors.toLocaleString()} {errors === 1 ? "row" : "rows"} that couldn&apos;t
             be used ({percent(errors, received)} of your rows
             {impact?.worth ? `, ${impact.worth}` : ""}). Your reports don&apos;t include{" "}
-            {errors === 1 ? "it" : "them"} and say so. Corrected them? Add the file with{" "}
-            <strong>Add more files</strong> and we&apos;ll check again.
+            {errors === 1 ? "it" : "them"} and say so. Fix them here in a few clicks, or add a
+            corrected file with <strong>Add more files</strong> and we&apos;ll check again.
           </span>
+          <Link className="btn btn-secondary btn-sm" href={editUrl}>
+            Fix them here
+          </Link>
           <a className="link" href={fixUrl} download>
             Download rows to fix
           </a>

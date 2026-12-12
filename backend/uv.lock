@@ -8,10 +8,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-11-30T00:00:00Z"
-
-[options.exclude-newer-package]
-django = "2026-12-05T00:00:00Z"
+exclude-newer = "2026-12-05T00:00:00Z"
 
 [[package]]
 name = "amqp"
@@ -1169,7 +1166,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.38" },
     { name = "celery", extras = ["redis"], specifier = ">=5.5" },
     { name = "defusedxml", specifier = ">=0.7" },
-    { name = "django", specifier = ">=5.2.20,<5.3" },
+    { name = "django", specifier = ">=5.2,<5.3" },
     { name = "django-environ", specifier = ">=0.12" },
     { name = "django-ninja", specifier = ">=1.4" },
     { name = "gunicorn", specifier = ">=23" },

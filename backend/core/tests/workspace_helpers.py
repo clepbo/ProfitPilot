@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from django.test import Client
 
 from core.models import User
 from core.tests.auth_helpers import make_user, signed_in_client
+
+
+def link_part(link: str, key: str = "token") -> str:
+    """A value from an invitation link's #fragment (token or email)."""
+    return parse_qs(urlsplit(link).fragment)[key][0]
 
 
 def call(client: Client, method: str, path: str, data: dict[str, Any] | None = None) -> Any:
@@ -57,7 +63,7 @@ def invite_and_join(
     assert response.status_code == 201, response.content
     user = make_user(email)
     client = signed_in_client(user)
-    token = response.json()["invite_link"].split("#token=")[1]
+    token = link_part(response.json()["invite_link"])
     accepted = call(client, "POST", "/invitations/accept", {"token": token})
     assert accepted.status_code == 200, accepted.content
     return user, client

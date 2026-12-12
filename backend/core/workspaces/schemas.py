@@ -9,7 +9,7 @@ from typing import Any
 from ninja import Schema
 from pydantic import Field, field_validator
 
-from core.accounts.schemas import _CONTROL, _clean_email
+from core.accounts.schemas import _CONTROL, PASSWORD_MAX, _clean_email
 from core.models import Role
 from core.workspaces.currencies import CURRENCIES
 
@@ -180,6 +180,9 @@ class InvitationCreated(InvitationOut):
     # (useful while outgoing email is limited). Only the invited address can
     # accept it, so it gives the inviter no extra power.
     invite_link: str
+    # False when the email could not be handed to the provider, so the
+    # inviter knows to send the link themselves.
+    email_sent: bool
 
 
 class MembersOut(Schema):
@@ -221,6 +224,37 @@ class MyInvitationOut(Schema):
 
 class AcceptTokenIn(Schema):
     token: str = Field(min_length=1, max_length=128)
+
+
+class InviteLinkIn(AcceptTokenIn):
+    """The token and the invited address, both from the link's #fragment."""
+
+    email: str = Field(max_length=254)
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str) -> str:
+        return _clean_email(v)
+
+
+class InvitePreviewOut(Schema):
+    email: str
+    business_name: str
+    inviter_name: str
+    role: str
+    # Whether to show "set up your account" or "sign in to accept". Only a
+    # holder of a valid link for this address can learn it.
+    has_account: bool
+
+
+class JoinIn(InviteLinkIn):
+    full_name: str = Field(max_length=150)
+    password: str = Field(min_length=1, max_length=PASSWORD_MAX)
+
+    @field_validator("full_name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        return _clean_name(v)
 
 
 class AuditEventOut(Schema):

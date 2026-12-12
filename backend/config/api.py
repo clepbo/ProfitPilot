@@ -12,6 +12,7 @@ from core.api import router as core_router
 from core.processing.api import router as processing_router
 from core.uploads.api import router as uploads_router
 from core.validation.api import router as validation_router
+from core.validation.editor_api import router as editor_router
 from core.workspaces.api import router as workspaces_router
 
 api = NinjaAPI(
@@ -25,6 +26,7 @@ api.add_router("/auth", accounts_router)
 api.add_router("/", workspaces_router)
 api.add_router("/", uploads_router)
 api.add_router("/", validation_router)
+api.add_router("/", editor_router)
 api.add_router("/", processing_router)
 
 
