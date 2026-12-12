@@ -263,10 +263,20 @@ function ShareLink({ invitation }: { invitation: CreatedInvitation }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-brand-200 bg-brand-50 p-4 text-sm dark:border-brand-900/60 dark:bg-brand-900/20">
-      <p>
-        We emailed an invitation to <strong>{invitation.email}</strong>. If it doesn&apos;t arrive,
-        send them this link yourself. It only works for that email address, and they will also see
-        the invitation when they sign in.
+      {invitation.email_sent ? (
+        <p>
+          We emailed an invitation to <strong>{invitation.email}</strong>. If it doesn&apos;t
+          arrive, send them this link yourself.
+        </p>
+      ) : (
+        <p>
+          <strong>We couldn&apos;t email {invitation.email} right now.</strong> Copy this link and
+          send it to them yourself, by WhatsApp or text for example.
+        </p>
+      )}
+      <p className="text-fg-muted">
+        Opening it lets them set their name and password and join. It only works for{" "}
+        {invitation.email}.
       </p>
       <div className="flex gap-2">
         <input

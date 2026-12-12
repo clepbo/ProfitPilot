@@ -21,6 +21,7 @@ from django.utils import timezone
 from core import storage
 from core.models import DataUpload, Job, SourceFile, UploadStage, ValidationIssue, ValidationRun
 from core.validation import engine
+from core.validation.edits import SheetEdits, carried_choice, load_edits
 from core.validation.mapping import REF_HEADER
 from core.validation.reader import read_sheet
 from core.validation.service import ValidationAction, auto_confirmable, confirm, module_of
@@ -77,6 +78,7 @@ def validate_upload(business_id: str, run_id: str, job_id: str) -> str:
                 upload=upload, id__in=file_ids, status=SourceFile.Status.INSPECTED
             )
         }
+        edits = load_edits(upload)
 
     def progress(percent: int, step: str) -> None:
         with tenancy.business_scope(bid):
@@ -88,7 +90,7 @@ def validate_upload(business_id: str, run_id: str, job_id: str) -> str:
 
     try:
         with tempfile.TemporaryDirectory(prefix="pp-validate-") as tmp:
-            inputs = sheet_inputs(bid, module, entries, files, Path(tmp), progress)
+            inputs = sheet_inputs(bid, module, entries, files, Path(tmp), progress, edits)
             if inputs is None:
                 _fail(bid, jid, FILES_CHANGED)
                 return "changed"
@@ -128,6 +130,7 @@ def validate_upload(business_id: str, run_id: str, job_id: str) -> str:
             target=f"upload:{upload.id}",
             data=result.summary["totals"],
         )
+        carried = carried_choice(run, result.summary)
         if upload_row.stage == UploadStage.VALIDATED and auto_confirmable(result.summary):
             # Nothing big is wrong: carry on without asking (decided 2026-12-08).
             # The rows left out and the merged spellings are recorded and shown.
@@ -137,6 +140,16 @@ def validate_upload(business_id: str, run_id: str, job_id: str) -> str:
                 exclude_error_rows=True,
                 merge_categories=[g["id"] for g in result.summary.get("category_groups", [])],
                 auto=True,
+            )
+        elif upload_row.stage == UploadStage.VALIDATED and carried is not None:
+            # Rows were edited in the app after the person confirmed: nothing got
+            # worse, so their earlier choices stand and the reports update.
+            actor = carried["actor"]
+            confirm(
+                upload_row,
+                actor_id=uuid.UUID(actor) if actor else upload_row.mapped_by_id,
+                exclude_error_rows=carried["exclude_error_rows"],
+                merge_categories=carried["merge_categories"],
             )
     return "validated"
 
@@ -148,6 +161,7 @@ def sheet_inputs(
     files: dict[str, SourceFile],
     tmp: Path,
     progress: Callable[[int, str], None],
+    edits: dict[tuple[str, str], SheetEdits] | None = None,
 ) -> list[engine.SheetInput] | None:
     """Download the mapped files into `tmp` and stream each mapped sheet, the
     same way for the data check and for processing (M5), so both read the
@@ -170,6 +184,7 @@ def sheet_inputs(
         columns = {c: f for c, f in entry["columns"].items() if f}
         fixes = REF_HEADER in [c.get("name") for c in sheet.get("columns", [])]
         read = [*columns, REF_HEADER] if fixes else list(columns)
+        changed = (edits or {}).get((entry["file_id"], entry["sheet"]), SheetEdits())
         inputs.append(
             engine.SheetInput(
                 file_id=entry["file_id"],
@@ -179,6 +194,8 @@ def sheet_inputs(
                 columns=columns,
                 unmapped=[c for c, f in entry["columns"].items() if not f],
                 fixes=fixes,
+                edits=changed.values,
+                removed=changed.removed,
                 rows=_reporting(
                     read_sheet(paths[entry["file_id"]], file.kind, sheet, inspection, read),
                     progress,

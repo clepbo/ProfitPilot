@@ -15,6 +15,8 @@
     GET    /b/{id}/profile                     what kind of business it is, its answers
     PUT    /b/{id}/profile                     set them (Owner)
     GET    /invitations                        open invitations addressed to me
+    POST   /invitations/preview                what a link is for (no sign-in needed)
+    POST   /invitations/join                   new person: name + password, joins, signs in
     POST   /invitations/accept                 accept with the emailed token
     POST   /invitations/{iid}/accept           accept from inside the app
     POST   /invitations/{iid}/decline          decline
@@ -32,6 +34,9 @@ import uuid
 from datetime import timedelta
 
 from django.conf import settings
+from django.contrib.auth import login
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import HttpRequest
@@ -42,7 +47,7 @@ from ninja.errors import HttpError
 from core import profiles
 from core.accounts import emails, ratelimit
 from core.accounts.schemas import MessageOut
-from core.accounts.security import verified_user
+from core.accounts.security import enforce_csrf, signed_in, verified_user
 from core.models import AuditEvent, Business, Invitation, Membership, Role, User
 from core.workspaces import tenancy
 from core.workspaces.access import current_membership, workspace
@@ -58,6 +63,9 @@ from core.workspaces.schemas import (
     InvitationCreated,
     InvitationOut,
     InviteIn,
+    InviteLinkIn,
+    InvitePreviewOut,
+    JoinIn,
     MemberOut,
     MembersOut,
     MyInvitationOut,
@@ -367,26 +375,30 @@ def remove_member(request: HttpRequest, business_id: uuid.UUID, member_id: int) 
 # --- Invitations (owner side) ---------------------------------------------------
 
 
-def _send_invite(inv: Invitation, inviter: User, business: Business) -> str:
-    """Give the invitation a fresh token and expiry, email it, return the link."""
+def _send_invite(inv: Invitation, inviter: User, business: Business) -> tuple[str, bool]:
+    """Give the invitation a fresh token and expiry, email it, and return the
+    link and whether the email went out.
+
+    The invited address rides in the link's #fragment next to the token
+    (fragments never reach a server), so a person without an account can
+    open the link, see what it is for and set up their account there."""
     raw = secrets.token_urlsafe(32)
     inv.token_hash = _hash(raw)
     inv.expires_at = timezone.now() + timedelta(days=settings.INVITATION_TTL_DAYS)
-    link = emails.frontend_link("/invite", fragment={"token": raw})
+    link = emails.frontend_link("/invite", fragment={"token": raw, "email": inv.email})
     if inv.pk:
         inv.save(update_fields=["token_hash", "expires_at"])
     else:
         inv.save()
-    # Sent after commit so a rolled-back invitation never produces an email.
+    # Sent now, not after commit, so the inviter can be told when it failed.
+    # If the transaction later rolls back, the emailed link simply never works.
     context = {
         "inviter_name": inviter.full_name or inviter.email,
         "business_name": business.name,
         "link": link,
         "ttl_days": settings.INVITATION_TTL_DAYS,
     }
-    email = inv.email
-    transaction.on_commit(lambda: emails.send(email, "invite", context))
-    return link
+    return link, emails.send(inv.email, "invite", context)
 
 
 @router.post("/b/{business_id}/invitations", response={201: InvitationCreated})
@@ -407,7 +419,7 @@ def invite(
     inv.invited_by_id = me.user_id
     try:
         with transaction.atomic():
-            link = _send_invite(inv, me.user, me.business)
+            link, sent = _send_invite(inv, me.user, me.business)
     except IntegrityError as exc:  # a simultaneous invite for the same address
         raise HttpError(409, "An invitation for that address was just sent.") from exc
     record(
@@ -417,7 +429,10 @@ def invite(
         target=f"invitation:{inv.id}",
         data={"role": inv.role},
     )
-    return Status(201, InvitationCreated(**_invitation_out(inv).dict(), invite_link=link))
+    return Status(
+        201,
+        InvitationCreated(**_invitation_out(inv).dict(), invite_link=link, email_sent=sent),
+    )
 
 
 @router.post("/b/{business_id}/invitations/{invitation_id}/resend", response=InvitationCreated)
@@ -435,14 +450,14 @@ def resend_invite(
     )
     if inv is None:
         raise HttpError(404, "Invitation not found.")
-    link = _send_invite(inv, me.user, me.business)
+    link, sent = _send_invite(inv, me.user, me.business)
     record(
         Action.INVITATION_RESENT,
         actor_id=me.user_id,
         business_id=business_id,
         target=f"invitation:{inv.id}",
     )
-    return InvitationCreated(**_invitation_out(inv).dict(), invite_link=link)
+    return InvitationCreated(**_invitation_out(inv).dict(), invite_link=link, email_sent=sent)
 
 
 @router.delete("/b/{business_id}/invitations/{invitation_id}", response={204: None})
@@ -523,12 +538,11 @@ def my_invitations(request: HttpRequest) -> list[MyInvitationOut]:
         ]
 
 
-def _respond(request: HttpRequest, inv: Invitation | None, *, accept: bool) -> BusinessOut | None:
+def _respond(user: User, inv: Invitation | None, *, accept: bool) -> BusinessOut | None:
     """Accept or decline, inside the invitation's business. Called within a
     scope for the user alone, so the lookup could only find invitations
     addressed to their email. The conditional UPDATE makes a link usable once
     even under concurrent clicks."""
-    user = _user(request)
     if inv is None or not inv.is_open or inv.email.lower() != user.email.lower():
         raise HttpError(400, INVITE_INVALID)
     with tenancy.scope(business_id=inv.business_id, user_id=user.pk, user_email=user.email):
@@ -560,20 +574,101 @@ def _respond(request: HttpRequest, inv: Invitation | None, *, accept: bool) -> B
         return _business_out(business, membership.role)
 
 
-def _accept(request: HttpRequest, inv: Invitation | None) -> BusinessOut:
-    result = _respond(request, inv, accept=True)
+def _accept(user: User, inv: Invitation | None) -> BusinessOut:
+    result = _respond(user, inv, accept=True)
     if result is None:  # pragma: no cover - accepting always returns the business
         raise HttpError(400, INVITE_INVALID)
     return result
 
 
-@router.post("/invitations/accept", response=BusinessOut)
+def _invite_for_link(token: str, email: str) -> Invitation | None:
+    """The open invitation behind a link, looked up with only the invited
+    address in scope, so RLS shows nothing else. Call inside
+    tenancy.scope(user_email=email)."""
+    inv = (
+        Invitation.unscoped.select_related("business")
+        .filter(token_hash=_hash(token), email__iexact=email)
+        .first()
+    )
+    return inv if inv is not None and inv.is_open else None
+
+
+@router.post("/invitations/preview", response=InvitePreviewOut, auth=None)
+def preview_invitation(request: HttpRequest, payload: InviteLinkIn) -> InvitePreviewOut:
+    """What a link is for, before anyone signs in. Needs the link's secret
+    token, so it tells nothing to someone who only knows an email address."""
+    ratelimit.hit(ratelimit.VERIFY_PER_IP, ratelimit.client_ip(request))
+    with tenancy.scope(user_email=payload.email):
+        inv = _invite_for_link(payload.token, payload.email)
+        if inv is None:
+            raise HttpError(400, INVITE_INVALID)
+        inviter = User.objects.filter(id=inv.invited_by_id).first() if inv.invited_by_id else None
+        return InvitePreviewOut(
+            email=inv.email,
+            business_name=inv.business.name,
+            inviter_name=(inviter.full_name or inviter.email) if inviter else "",
+            role=inv.role,
+            has_account=User.objects.filter(email__iexact=inv.email).exists(),
+        )
+
+
+@router.post("/invitations/join", response=BusinessOut, auth=None)
+def join_with_invitation(request: HttpRequest, payload: JoinIn) -> BusinessOut:
+    """A new person accepts: they choose their name and password, the
+    account is created with the invited address already confirmed (the link
+    that reached them is the proof), they join the business and are signed
+    in. One step, no separate confirmation email.
+
+    An address that already has an account must sign in instead, so a link
+    can never be used to set someone else's password."""
+    enforce_csrf(request)
+    ratelimit.hit(ratelimit.REGISTER_PER_IP, ratelimit.client_ip(request))
+    with tenancy.scope(user_email=payload.email):
+        inv = _invite_for_link(payload.token, payload.email)
+        if inv is None:
+            raise HttpError(400, INVITE_INVALID)
+        if User.objects.filter(email__iexact=inv.email).exists():
+            raise HttpError(409, "You already have an account. Sign in to accept the invitation.")
+        candidate = User(email=inv.email, full_name=payload.full_name)
+        try:
+            validate_password(payload.password, user=candidate)
+        except ValidationError as exc:
+            raise HttpError(400, " ".join(exc.messages)) from exc
+        try:
+            with transaction.atomic():
+                user = User.objects.create_user(
+                    inv.email,
+                    payload.password,
+                    full_name=payload.full_name,
+                    email_verified_at=timezone.now(),
+                )
+        except IntegrityError as exc:  # created at the same moment elsewhere
+            raise HttpError(
+                409, "You already have an account. Sign in to accept the invitation."
+            ) from exc
+        with tenancy.scope(user_id=user.pk, user_email=user.email):
+            business = _accept(user, inv)
+            record(Action.LOGIN, actor_id=user.pk)
+    # login() rotates the session key and the CSRF token (no session fixation).
+    login(request, user)
+    security_log.info("register.invite user=%s ip=%s", user.pk, ratelimit.client_ip(request))
+    return business
+
+
+@router.post("/invitations/accept", response=BusinessOut, auth=signed_in)
 def accept_by_token(request: HttpRequest, payload: AcceptTokenIn) -> BusinessOut:
+    """Accept with the link's token. Open to a signed-in person whose address
+    is not confirmed yet: a valid token for their address, which only that
+    address was sent, confirms it."""
     user = _user(request)
     ratelimit.hit(ratelimit.VERIFY_PER_IP, ratelimit.client_ip(request))
     with tenancy.scope(user_id=user.pk, user_email=user.email):
         inv = Invitation.unscoped.filter(token_hash=_hash(payload.token)).first()
-        return _accept(request, inv)
+        business = _accept(user, inv)
+        if not user.email_verified:
+            user.email_verified_at = timezone.now()
+            user.save(update_fields=["email_verified_at"])
+        return business
 
 
 @router.post("/invitations/{invitation_id}/accept", response=BusinessOut)
@@ -581,7 +676,7 @@ def accept_by_id(request: HttpRequest, invitation_id: int) -> BusinessOut:
     user = _user(request)
     with tenancy.scope(user_id=user.pk, user_email=user.email):
         inv = Invitation.unscoped.filter(id=invitation_id).first()
-        return _accept(request, inv)
+        return _accept(user, inv)
 
 
 @router.post("/invitations/{invitation_id}/decline", response=MessageOut)
@@ -589,5 +684,5 @@ def decline(request: HttpRequest, invitation_id: int) -> MessageOut:
     user = _user(request)
     with tenancy.scope(user_id=user.pk, user_email=user.email):
         inv = Invitation.unscoped.filter(id=invitation_id).first()
-        _respond(request, inv, accept=False)
+        _respond(user, inv, accept=False)
     return MessageOut(detail="Invitation declined.")
