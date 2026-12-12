@@ -15,6 +15,7 @@ import {
 import { Notice, Spinner } from "../auth/ui";
 import {
   ActivityIcon,
+  ChartIcon,
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
@@ -142,6 +143,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         ...(can("manage_datasets")
           ? [{ href: `${base}/data`, label: "Data uploads", icon: UploadIcon }]
           : []),
+        { href: `${base}/dashboards`, label: "Dashboards", icon: ChartIcon },
         { href: `${base}/reports`, label: "Reports", icon: ReportIcon },
       ],
     },

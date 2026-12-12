@@ -22,6 +22,17 @@
   --sidebar-fg-muted: #7c8aa5;
   --sidebar-border: #1a2540;
   --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 1px 3px rgb(15 23 42 / 0.06);
+  /* Chart categories, in fixed order (validated for colour blindness on the
+     light surface; the dark set below is stepped for the dark surface). */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-other: #a3adbb;
+  --chart-line: #059669;
+  --chart-fill: rgb(16 185 129 / 0.14);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -39,6 +50,15 @@
     --sidebar-active: #18243c;
     --sidebar-border: #172036;
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-other: #4f5d73;
+    --chart-line: #34d399;
+    --chart-fill: rgb(52 211 153 / 0.16);
   }
 }
 

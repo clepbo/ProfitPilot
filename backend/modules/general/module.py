@@ -13,6 +13,7 @@ from typing import Any
 
 from modules import commerce
 from modules.base import FieldSpec, Industry, ProfileQuestion, TableSpec
+from modules.dashboards import DashboardPage
 from modules.processing import (
     Dataset,
     FactReader,
@@ -349,6 +350,10 @@ SCHEMA = commerce.CommerceSchema(
 )
 
 
+# What a business calls the people it sells to, where it isn't "customers".
+CUSTOMER_WORDS = {"services": "Clients", "hospitality": "Guests", "wholesale": "Buyers"}
+
+
 @dataclass(frozen=True)
 class GeneralModule:
     key: str = "general"
@@ -375,6 +380,11 @@ class GeneralModule:
 
     def metric_definitions(self) -> dict[str, str]:
         return commerce.definitions(SCHEMA)
+
+    def dashboards(self, ctx: ProcessContext) -> list[DashboardPage]:
+        return commerce.dashboard_pages(
+            SCHEMA, ctx, customers_title=CUSTOMER_WORDS.get(ctx.industry, "Customers")
+        )
 
 
 module = GeneralModule()
