@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { auth, type ApiResult, type Message, type User } from "@/lib/api";
 import { Panel } from "../ui/PageHeader";
+import { ThemeSwitch } from "../ui/ThemeSwitch";
 import { initials } from "../workspace/WorkspaceShell";
 import { PasswordField } from "./PasswordField";
 import { Field, Notice, PASSWORD_HINT, SubmitButton } from "./ui";
@@ -73,6 +74,16 @@ export function AccountSettings() {
             </Notice>
           </div>
         ) : null}
+      </section>
+
+      <section className="card flex flex-wrap items-center justify-between gap-4 p-5 sm:p-6">
+        <div>
+          <h2 className="font-semibold">Appearance</h2>
+          <p className="mt-0.5 text-sm text-fg-muted">
+            Choose light or dark, or follow your device. Saved on this browser.
+          </p>
+        </div>
+        <ThemeSwitch />
       </section>
 
       {user.email_verified ? (
