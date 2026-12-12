@@ -29,6 +29,7 @@ import {
   UsersIcon,
 } from "../ui/icons";
 import { Logo } from "../ui/Logo";
+import { ThemeSwitch } from "../ui/ThemeSwitch";
 
 type Workspace = {
   business: Business;
@@ -214,6 +215,9 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
               <span className="badge hidden bg-brand-50 text-brand-700 sm:inline-flex dark:bg-brand-900/40 dark:text-brand-200">
                 {roleLabel(business.role)}
               </span>
+              <div className="hidden sm:block">
+                <ThemeSwitch compact />
+              </div>
               <UserMenu user={user} />
             </div>
           </header>
@@ -493,6 +497,10 @@ function UserMenu({ user }: { user: User | null }) {
               <p className="truncate text-xs text-fg-muted">{user.email}</p>
             </div>
           ) : null}
+          <div className="flex items-center justify-between gap-2 border-b border-line px-2.5 py-2 sm:hidden">
+            <span className="text-xs text-fg-muted">Theme</span>
+            <ThemeSwitch compact />
+          </div>
           <div className="pt-1">
             <Link
               role="menuitem"

@@ -54,6 +54,7 @@ from core.processing.service import (
     prune_facts,
 )
 from core.validation import engine
+from core.validation.edits import edits_digest, load_edits
 from core.validation.service import module_of
 from core.validation.tasks import sheet_inputs
 from core.workspaces import tenancy
@@ -190,11 +191,12 @@ def _process(bid: uuid.UUID, uid: uuid.UUID, jid: uuid.UUID, actor: uuid.UUID | 
                 upload=upload, id__in=file_ids, status=SourceFile.Status.INSPECTED
             )
         }
+        edits = load_edits(upload)
     if set(files) != file_ids:
         raise _Fail(FILES_CHANGED, "mapped files missing")
 
     with tempfile.TemporaryDirectory(prefix="pp-process-") as tmp:
-        inputs = sheet_inputs(bid, module, entries, files, Path(tmp), progress)
+        inputs = sheet_inputs(bid, module, entries, files, Path(tmp), progress, edits)
         if inputs is None:
             raise _Fail(FILES_CHANGED, "mapped sheet missing")
         cleaned = engine.clean(module, inputs)
@@ -245,7 +247,9 @@ def _process(bid: uuid.UUID, uid: uuid.UUID, jid: uuid.UUID, actor: uuid.UUID | 
             business_id=bid,
             upload=locked,
             validation_run_id=run.id,
-            fingerprint=_fingerprint(described, run.mapping, run.decisions, run.exclude_error_rows),
+            fingerprint=_fingerprint(
+                described, run.mapping, run.decisions, run.exclude_error_rows, edits_digest(edits)
+            ),
             files=described,
             mapping=run.mapping,
             decisions=run.decisions or {},
@@ -377,12 +381,20 @@ def measure_facts(
     return {}
 
 
-def _fingerprint(files: list[dict[str, Any]], mapping: Any, decisions: Any, exclude: bool) -> str:
-    payload = json.dumps(
-        {"files": files, "mapping": mapping, "decisions": decisions, "exclude": exclude},
-        sort_keys=True,
-        default=str,
-    )
+def _fingerprint(
+    files: list[dict[str, Any]], mapping: Any, decisions: Any, exclude: bool, edits: str = ""
+) -> str:
+    """What the dataset was made from. Edits made in the app count only when
+    there are some, so earlier fingerprints stay as they were."""
+    content: dict[str, Any] = {
+        "files": files,
+        "mapping": mapping,
+        "decisions": decisions,
+        "exclude": exclude,
+    }
+    if edits:
+        content["edits"] = edits
+    payload = json.dumps(content, sort_keys=True, default=str)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 

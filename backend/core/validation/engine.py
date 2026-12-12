@@ -61,6 +61,10 @@ class SheetInput:
     # A corrected "rows to fix" sheet: each row ends with a reference
     # ("file id|sheet|row") to the row it replaces.
     fixes: bool = False
+    # Changes made in the app's editor (RowEdit), by row number: new text
+    # for some fields ("" empties the cell), and rows taken out entirely.
+    edits: dict[int, dict[str, Any]] = field(default_factory=dict)
+    removed: frozenset[int] = frozenset()
 
 
 @dataclass
@@ -163,6 +167,9 @@ class _Validator:
         self.category_groups: list[dict[str, Any]] = []
         # Rows replaced by corrected rows from a "rows to fix" sheet.
         self.corrected = 0
+        # Rows changed, and rows taken out, in the app's editor.
+        self.edited = 0
+        self.removed = 0
 
     # --- helpers ----------------------------------------------------------------
 
@@ -219,9 +226,15 @@ class _Validator:
                         ref = _ref(cells[len(fields)] if len(cells) > len(fields) else None)
                         if ref is not None:
                             replaced.add(ref)
-                    table.records.append(
-                        _Record(index, row, dict(zip(fields, cells[: len(fields)], strict=False)))
-                    )
+                    if row in sheet.removed:
+                        self.removed += 1
+                        continue
+                    raw = dict(zip(fields, cells[: len(fields)], strict=False))
+                    change = sheet.edits.get(row)
+                    if change:
+                        raw.update(_edited(change, fields))
+                        self.edited += 1
+                    table.records.append(_Record(index, row, raw))
                 if sheet.fixes:
                     continue  # its extra columns are ours: where, what to fix, the ref
                 for column in sheet.unmapped:
@@ -659,6 +672,8 @@ class _Validator:
             "category_groups": self.category_groups,
             "impact": self.impact(),
             "corrected": self.corrected,
+            "edited": self.edited,
+            "removed": self.removed,
         }
 
     def impact(self) -> dict[str, Any] | None:
@@ -772,6 +787,15 @@ def _ref(value: Any) -> tuple[str, str, int] | None:
         return file_id, sheet, int(row)
     except ValueError:
         return None
+
+
+def _edited(change: dict[str, Any], fields: list[str]) -> dict[str, Any]:
+    """The editor's text for the mapped fields of a row; "" is an emptied cell."""
+    return {
+        key: (None if values.is_blank(text) else text)
+        for key, text in change.items()
+        if key in fields and (text is None or isinstance(text, str))
+    }
 
 
 def _slice_value(value: Any) -> str | None:

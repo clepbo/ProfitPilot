@@ -1,0 +1,12 @@
+{
+  "checks": [
+    { "name": "backend-lint", "run": "cd backend && uv run ruff check . && uv run ruff format --check .", "when": ["backend/"] },
+    { "name": "backend-types", "run": "cd backend && uv run mypy .", "when": ["backend/"] },
+    { "name": "backend-migrations", "run": "cd backend && uv run python manage.py makemigrations --check --dry-run", "when": ["backend/"], "cache": false },
+    { "name": "backend-tests", "run": "make test-backend", "when": ["backend/", "Makefile"], "cache": false, "timeout": 900 },
+    { "name": "frontend-lint", "run": "cd frontend && npm run lint && npm run format:check", "when": ["frontend/"] },
+    { "name": "frontend-types", "run": "cd frontend && npm run typecheck", "when": ["frontend/"] },
+    { "name": "frontend-tests", "run": "cd frontend && npm test", "when": ["frontend/"], "timeout": 600 }
+  ],
+  "maxRounds": 5
+}

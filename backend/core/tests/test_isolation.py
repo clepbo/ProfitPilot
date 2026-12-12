@@ -25,6 +25,9 @@ NON_WORKSPACE = {
     "/api/businesses",
     "/api/onboarding",
     "/api/invitations",
+    # Need the secret link token and the invited address; tested in test_workspaces.
+    "/api/invitations/preview",
+    "/api/invitations/join",
     "/api/invitations/accept",
     "/api/invitations/{invitation_id}/accept",
     "/api/invitations/{invitation_id}/decline",
@@ -44,6 +47,7 @@ BODY = {
     "exclude_error_rows": True,
     "industry": "retail",
     "answers": {},
+    "changes": [],
 }
 
 
