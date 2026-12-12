@@ -5,12 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from modules import commerce
+from modules import commerce, faq
 from modules.base import FieldSpec, Industry, ProfileQuestion, TableSpec
 from modules.dashboards import DashboardPage, Widget
 from modules.processing import (
     Dataset,
     FactReader,
+    Faq,
     FilterOption,
     ProcessContext,
     ProcessOutput,
@@ -603,6 +604,10 @@ class RestaurantModule:
 
     def metric_definitions(self) -> dict[str, str]:
         return {**commerce.definitions(SCHEMA), **inventory.DEFINITIONS}
+
+    def faq(self, sections: list[Section], query: ReportQuery, ctx: ProcessContext) -> list[Faq]:
+        words = commerce.with_terms(SCHEMA, ctx).words
+        return faq.build((*faq.COMMERCE_ASKERS, *inventory.FAQ_ASKERS), sections, query, ctx, words)
 
     def dashboards(self, ctx: ProcessContext) -> list[DashboardPage]:
         pages = commerce.dashboard_pages(SCHEMA, ctx, items_title="Menu")

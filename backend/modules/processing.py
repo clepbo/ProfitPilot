@@ -11,6 +11,7 @@ A module implements `ProcessingModule` alongside `modules.base.IndustryModule`:
     process(dataset, ctx) -> ProcessOutput          pure: clean tables in, facts out
     report(facts, query, ctx) -> list[Section]      pure: facts for a period in, sections out
     metric_definitions() -> dict[str, str]          plain-language definitions
+    faq(sections, query, ctx) -> list[Faq]          optional: owner questions, answered
 
 Optional: `dashboards(ctx) -> list[DashboardPage]` lays out the interactive
 pages for the industry (M6, modules/dashboards.py). Without it, every section
@@ -232,6 +233,21 @@ class Section:
 
 
 @dataclass(frozen=True)
+class Faq:
+    """A question an owner might ask, answered in plain words from the
+    report's own numbers (modules/faq.py). `topic` is the section it is
+    about, so the answer can link to it."""
+
+    key: str
+    question: str
+    answer: str
+    topic: str = ""
+
+    def to_json(self) -> dict[str, str]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
 class FilterOption:
     key: str  # e.g. "outlet"
     label: str  # e.g. "Outlet"
@@ -249,6 +265,11 @@ class ProcessingModule(Protocol):
     def filter_options(self, facts: FactReader, ctx: ProcessContext) -> list[FilterOption]: ...
 
     def metric_definitions(self) -> dict[str, str]: ...
+
+
+# Optional: a module may also answer owner questions from its sections,
+#   faq(sections, query, ctx) -> list[Faq]
+# (see modules/faq.py). Modules without it simply have no questions.
 
 
 def as_day(value: Any) -> dt.date | None:

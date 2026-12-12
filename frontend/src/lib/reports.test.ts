@@ -1,6 +1,8 @@
 import {
   type Coverage,
+  type Report,
   coverageLine,
+  exportUrl,
   formatValue,
   pointLabel,
   shiftAnchor,
@@ -69,5 +71,33 @@ describe("shiftAnchor", () => {
     expect(shiftAnchor(month, -1)).toBe("2026-10-01");
     const week = { kind: "week" as const, start: "2026-11-02", end: "2026-11-08", label: "" };
     expect(shiftAnchor(week, 1)).toBe("2026-11-09");
+  });
+});
+
+describe("exportUrl", () => {
+  const report = (period: Report["period"], filters: Record<string, string> = {}) =>
+    ({ run: { id: "run-1" }, period, filters }) as unknown as Report;
+
+  it("exports the run, period and outlet on screen", () => {
+    const url = exportUrl(
+      "biz",
+      report(
+        { kind: "month", start: "2026-11-01", end: "2026-11-30", label: "November 2026" },
+        { outlet: "OUT 1" },
+      ),
+      "pdf",
+    );
+    expect(url).toBe(
+      "/api/b/biz/reports/run-1/export?period=month&anchor=2026-11-01&outlet=OUT+1&format=pdf",
+    );
+  });
+
+  it("keeps custom ranges and all time", () => {
+    const custom = report({ kind: "custom", start: "2026-11-01", end: "2026-11-07", label: "" });
+    expect(exportUrl("biz", custom, "xlsx")).toContain(
+      "period=custom&start=2026-11-01&end=2026-11-07&format=xlsx",
+    );
+    const all = report({ kind: "all", start: "2026-06-01", end: "2026-11-30", label: "" });
+    expect(exportUrl("biz", all, "xlsx")).toContain("period=all&format=xlsx");
   });
 });

@@ -5,10 +5,12 @@ import { useCallback, useEffect, useState } from "react";
 import {
   changeTone,
   coverageLine,
+  exportUrl,
   formatDate,
   formatValue,
   reports,
   shiftAnchor,
+  type Faq,
   type Metric,
   type PeriodKind,
   type Report,
@@ -21,7 +23,9 @@ import {
   ArrowRightIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  DownloadIcon,
   InfoIcon,
+  QuestionIcon,
   TrendDownIcon,
   TrendUpIcon,
   UploadIcon,
@@ -107,6 +111,7 @@ export function ReportsPage() {
             {report.previous ? `, compared with ${report.previous.label}` : ""}
           </>
         }
+        actions={<ExportButtons businessId={business.id} report={report} />}
       />
       <PeriodBar report={report} query={query} onChange={setQuery} busy={refreshing} />
       <CoverageBar report={report} base={`/b/${business.id}`} canFix={can("manage_datasets")} />
@@ -125,6 +130,8 @@ export function ReportsPage() {
           <SectionCard key={section.key} section={section} report={report} />
         ))}
       </div>
+
+      <FaqSection faq={report.faq ?? []} />
 
       {missing.length ? (
         <section className="mt-8" aria-labelledby="more-reports">
@@ -153,6 +160,77 @@ export function ReportsPage() {
         {report.run.data_end ? formatDate(report.run.data_end) : "—"}.
       </p>
     </div>
+  );
+}
+
+/** Download what's on screen. Plain links: the browser saves the file the
+ * API sends, with the session cookie, and nothing is kept in storage. */
+function ExportButtons({ businessId, report }: { businessId: string; report: Report }) {
+  return (
+    <div className="flex flex-wrap gap-2" role="group" aria-label="Download this report">
+      <a
+        className="btn btn-primary btn-sm"
+        href={exportUrl(businessId, report, "pdf")}
+        download
+        title="A colourful report to print or share"
+      >
+        <DownloadIcon width={16} height={16} />
+        PDF
+      </a>
+      <a
+        className="btn btn-secondary btn-sm"
+        href={exportUrl(businessId, report, "xlsx")}
+        download
+        title="Every table, with charts, to work with in Excel"
+      >
+        <DownloadIcon width={16} height={16} />
+        Excel
+      </a>
+    </div>
+  );
+}
+
+const TOPIC_DOT: Record<string, string> = {
+  sales: "bg-blue-500",
+  products: "bg-orange-500",
+  customers: "bg-violet-500",
+  outlets: "bg-teal-500",
+  profit: "bg-green-600",
+  inventory: "bg-pink-400",
+};
+
+/** Questions an owner might ask, answered from this report's numbers. */
+export function FaqSection({ faq }: { faq: Faq[] }) {
+  if (!faq.length) return null;
+  return (
+    <section className="mt-10" aria-labelledby="report-faq">
+      <div className="flex items-center gap-2">
+        <QuestionIcon className="text-brand-600 dark:text-brand-400" />
+        <h2 id="report-faq" className="text-base font-semibold">
+          Questions you might ask
+        </h2>
+      </div>
+      <p className="mt-1 text-sm text-fg-muted">Answered from your own numbers for this period.</p>
+      <div className="card mt-4 divide-y divide-line overflow-hidden">
+        {faq.map((item, i) => (
+          <details key={item.key} className="group" open={i < 3}>
+            <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-3.5 font-medium hover:bg-surface-muted">
+              <span
+                aria-hidden="true"
+                className={`h-2.5 w-2.5 shrink-0 rounded-full ${TOPIC_DOT[item.topic] ?? "bg-brand-500"}`}
+              />
+              <span className="flex-1">{item.question}</span>
+              <ChevronRightIcon
+                width={18}
+                height={18}
+                className="shrink-0 text-fg-muted transition-transform group-open:rotate-90"
+              />
+            </summary>
+            <p className="px-5 pb-4 pl-10 text-sm leading-relaxed text-fg-muted">{item.answer}</p>
+          </details>
+        ))}
+      </div>
+    </section>
   );
 }
 
