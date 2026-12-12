@@ -5,6 +5,11 @@
     GET  /b/{id}/reports                    report runs, newest first (everyone)
     GET  /b/{id}/reports/latest             the latest report for a period (everyone)
     GET  /b/{id}/reports/{run_id}           an earlier report for a period (everyone)
+    GET  /b/{id}/reports/latest/export      the latest report as PDF or Excel (everyone)
+    GET  /b/{id}/reports/{run_id}/export    an earlier report as PDF or Excel (everyone)
+
+Exports are drawn from the same payload as the page (core/exports), so they
+never show a number the page doesn't.
 
 Reports hold aggregates only, so every role that may view reports can read
 them. Raw rows and files stay behind Perm.MANAGE_DATASETS.
@@ -17,19 +22,23 @@ import uuid
 from typing import Any, NoReturn
 
 from django.db import transaction
-from django.http import HttpRequest
+from django.http import HttpRequest, HttpResponse
 from ninja import Query, Router, Schema
 from ninja.errors import HttpError
 from pydantic import Field
 
 from core.accounts import ratelimit
 from core.accounts.security import verified_user
+from core.exports import common as export_common
+from core.exports import pdf as export_pdf
+from core.exports import xlsx as export_xlsx
 from core.models import Business, DataUpload, ReportRun, User
 from core.processing import periods, reports, service
 from core.uploads.api import UPLOAD_NOT_FOUND, _job_out
 from core.uploads.schemas import JobOut
 from core.uploads.service import UploadError
 from core.workspaces.access import workspace
+from core.workspaces.audit import record
 from core.workspaces.permissions import Perm
 
 router = Router(tags=["reports"], auth=verified_user)
@@ -39,6 +48,9 @@ NO_REPORT = "There's no report yet. Upload your data to get one."
 RUNS_LISTED = 20
 RETRIES_PER_USER = ratelimit.Rule("processing-user", 30, 60 * 60)
 REPORTS_PER_USER = ratelimit.Rule("reports-user", 600, 60 * 60)
+EXPORTS_PER_USER = ratelimit.Rule("exports-user", 60, 60 * 60)
+EXPORTED = "report.exported"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 class ProcessingOut(Schema):
@@ -64,6 +76,10 @@ class RunOut(Schema):
 
 class RunListOut(Schema):
     runs: list[RunOut]
+
+
+class ExportQueryIn(Schema):
+    format: str = Field(default="pdf", pattern="^(pdf|xlsx)$")
 
 
 class ReportQueryIn(Schema):
@@ -157,8 +173,14 @@ def list_runs(request: HttpRequest, business_id: uuid.UUID) -> RunListOut:
     )
 
 
-def _report(request: HttpRequest, business_id: uuid.UUID, run: ReportRun, q: ReportQueryIn) -> Any:
-    ratelimit.hit(REPORTS_PER_USER, str(_user(request).pk))
+def _report(
+    request: HttpRequest,
+    business_id: uuid.UUID,
+    run: ReportRun,
+    q: ReportQueryIn,
+    rule: ratelimit.Rule = REPORTS_PER_USER,
+) -> Any:
+    ratelimit.hit(rule, str(_user(request).pk))
     if not run.fact_counts:
         raise HttpError(410, "This older report's numbers are no longer kept. Open the latest one.")
     business = Business.objects.get(id=business_id)
@@ -195,3 +217,60 @@ def report(
     if run is None:
         raise HttpError(404, REPORT_NOT_FOUND)
     return _report(request, business_id, run, q)
+
+
+def _export(
+    request: HttpRequest,
+    business_id: uuid.UUID,
+    run: ReportRun,
+    q: ReportQueryIn,
+    fmt: str,
+) -> HttpResponse:
+    report = _report(request, business_id, run, q, EXPORTS_PER_USER)
+    name = Business.objects.filter(id=business_id).values_list("name", flat=True).first() or ""
+    if fmt == "xlsx":
+        body, content_type = export_xlsx.render(report, name), XLSX
+    else:
+        body, content_type = export_pdf.render(report, name), "application/pdf"
+    record(
+        EXPORTED,
+        actor_id=_user(request).pk,
+        business_id=business_id,
+        target=f"report:{run.id}",
+        data={"format": fmt, "period": report["period"]["label"]},
+    )
+    response = HttpResponse(body, content_type=content_type)
+    filename = export_common.filename(name, report, fmt)
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+# Registered before /reports/{run_id} would matter: "latest" is not a UUID.
+@router.get("/b/{business_id}/reports/latest/export")
+@workspace(Perm.VIEW_REPORTS)
+def export_latest(
+    request: HttpRequest,
+    business_id: uuid.UUID,
+    q: Query[ReportQueryIn],
+    e: Query[ExportQueryIn],
+) -> HttpResponse:
+    run = service.latest_ready_run()
+    if run is None:
+        raise HttpError(404, NO_REPORT)
+    return _export(request, business_id, run, q, e.format)
+
+
+@router.get("/b/{business_id}/reports/{run_id}/export")
+@workspace(Perm.VIEW_REPORTS)
+def export_run(
+    request: HttpRequest,
+    business_id: uuid.UUID,
+    run_id: uuid.UUID,
+    q: Query[ReportQueryIn],
+    e: Query[ExportQueryIn],
+) -> HttpResponse:
+    run = ReportRun.objects.filter(id=run_id, status=ReportRun.Status.READY).first()
+    if run is None:
+        raise HttpError(404, REPORT_NOT_FOUND)
+    return _export(request, business_id, run, q, e.format)

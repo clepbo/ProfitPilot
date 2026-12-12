@@ -91,9 +91,15 @@ export type Report = {
   notes: string[];
   sections: Section[];
   definitions: Record<string, string>;
+  faq: Faq[];
   /** Interactive pages for the business's industry (M6). */
   dashboards?: DashboardPage[];
 };
+
+/** A question an owner might ask, answered from the report's own numbers. */
+export type Faq = { key: string; question: string; answer: string; topic: string };
+
+export type ExportFormat = "pdf" | "xlsx";
 
 export type Processing = {
   stage: string;
@@ -119,6 +125,23 @@ export function queryString(query: ReportQuery): string {
   }
   const text = params.toString();
   return text ? `?${text}` : "";
+}
+
+/** Where to download the report on screen as a PDF or Excel file: the same
+ * run, period and filters, so the file matches what the owner sees. */
+export function exportUrl(businessId: string, report: Report, format: ExportFormat): string {
+  const { period } = report;
+  const query: ReportQuery =
+    period.kind === "custom"
+      ? { period: "custom", start: period.start, end: period.end }
+      : period.kind === "all"
+        ? { period: "all" }
+        : { period: period.kind, anchor: period.start };
+  if (report.filters.outlet) query.outlet = report.filters.outlet;
+  const params = new URLSearchParams(queryString(query).slice(1));
+  params.set("format", format);
+  const run = encodeURIComponent(report.run.id);
+  return b(businessId, `/reports/${run}/export?${params.toString()}`);
 }
 
 export const reports = {
