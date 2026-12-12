@@ -180,7 +180,7 @@ function EmptyReports({ base, canUpload }: { base: string; canUpload: boolean })
   );
 }
 
-function PeriodBar({
+export function PeriodBar({
   report,
   query,
   onChange,
@@ -267,7 +267,15 @@ function PeriodBar({
   );
 }
 
-function CoverageBar({ report, base, canFix }: { report: Report; base: string; canFix: boolean }) {
+export function CoverageBar({
+  report,
+  base,
+  canFix,
+}: {
+  report: Report;
+  base: string;
+  canFix: boolean;
+}) {
   const c = report.coverage;
   const partial = c.rows_left_out > 0 || c.undated_rows_left_out > 0;
   return (
@@ -324,7 +332,7 @@ export function Headline({
   );
 }
 
-function MetricTile({
+export function MetricTile({
   metric,
   report,
   large = false,

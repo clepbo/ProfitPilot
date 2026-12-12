@@ -92,6 +92,9 @@ def test_confirmed_data_becomes_a_traceable_report(
     gross = next(m for m in sections["profit"]["metrics"] if m["key"] == "gross_profit")
     assert gross["value"] is None and "95%" in gross["unavailable"]
     assert report["definitions"]["revenue"].startswith("Sales:")
+    # M6: the restaurant's dashboard pages come with the report.
+    pages = [p["key"] for p in report["dashboards"]]
+    assert pages == ["overview", "performance", "customers", "items", "profit", "stock"]
     assert report["filter_options"][0]["key"] == "outlet"
 
 
@@ -300,6 +303,10 @@ def test_another_module_needs_no_platform_changes(
         report = call(client, "GET", f"/b/{bid}/reports/latest").json()
         assert report["sections"][0]["verdict"] == "1200 in fees."
         assert report["coverage"]["rows_left_out"] == 1
+        # No layout of its own: each section becomes a dashboard page.
+        assert [p["key"] for p in report["dashboards"]] == [
+            s["key"] for s in report["sections"] if not s["missing"]
+        ]
     finally:
         base._registry.pop(gym.key, None)
 

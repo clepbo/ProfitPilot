@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from modules.base import ProfileQuestion
+from modules.dashboards import DashboardPage, Widget
 from modules.processing import (
     PROFIT_GUARD_COVERAGE,
     Dataset,
@@ -487,9 +488,15 @@ def trend(
         day = row.get("day")
         if isinstance(day, dt.date):
             totals[bucket_of(day, grain, query.week_start)] += value(row)
+    # Only the part of the period the data covers, so a year with data from
+    # June doesn't open with five empty months.
+    first = max(period.start, query.data_start) if query.data_start else period.start
+    last = min(period.end, query.data_end) if query.data_end else period.end
+    if first > last:
+        first, last = period.start, period.end
     keys: list[str] = []
-    day = period.start
-    while day <= period.end:
+    day = first
+    while day <= last:
         key = bucket_of(day, grain, query.week_start)
         if not keys or keys[-1] != key:
             keys.append(key)
@@ -593,7 +600,16 @@ def sections(
                     else "",
                 ),
             ],
-            series=[Series("revenue_trend", "Sales over time", "money", points, grain)],
+            series=[
+                Series("revenue_trend", "Sales over time", "money", points, grain),
+                Series(
+                    "orders_trend",
+                    f"{w.orders.capitalize()} over time",
+                    "count",
+                    trend(revenue_rows, lambda r: float(r.get("orders") or 0), query)[1],
+                    grain,
+                ),
+            ],
             tables=[
                 _split_table("by_channel", "Sales by channel", revenue_rows, "channel", w),
                 _split_table("by_payment", "Sales by payment method", revenue_rows, "payment", w),
@@ -922,6 +938,7 @@ def _customers(
         "customers",
         "Customers",
         verdict,
+        series=_customer_trends(known, first, query),
         metrics=[
             Metric("customers", "Customers", len(spend), "count", prev_count),
             Metric("new_customers", "New", len(new), "count"),
@@ -982,6 +999,31 @@ def _customers(
         ],
         tone="neutral",
     )
+
+
+def _customer_trends(
+    known: list[dict[str, Any]], first: Mapping[str, dt.date], query: ReportQuery
+) -> list[Series]:
+    """Named customers per day, week or month, and how many of them were new."""
+    grain = granularity(query.period)
+    seen: set[tuple[str, str]] = set()
+    each: list[dict[str, Any]] = []
+    new = [{"day": day} for day in first.values() if query.period.contains(day)]
+    for r in known:
+        day = r.get("day")
+        if not isinstance(day, dt.date):
+            continue
+        key = (bucket_of(day, grain, query.week_start), r["customer"])
+        if key in seen:
+            continue
+        seen.add(key)
+        each.append(r)
+    _, points = trend(each, lambda r: 1.0, query)
+    _, new_points = trend(new, lambda r: 1.0, query)
+    return [
+        Series("customers_trend", "Customers over time", "count", points, grain),
+        Series("new_customers_trend", "New customers over time", "count", new_points, grain),
+    ]
 
 
 def _outlets(
@@ -1068,6 +1110,8 @@ def _outlets(
                         "orders": v[0],
                         "average": round(v[1] / v[0], 2) if v[0] else None,
                         "change": growth.get(k),
+                        # Not a column: lets a dashboard click filter to this outlet.
+                        "outlet": k,
                     }
                     for k, v in ranked
                 ],
@@ -1340,3 +1384,126 @@ def definitions(schema: CommerceSchema) -> dict[str, str]:
         "Walk_in": w.walk_in.capitalize(),
     }
     return {k: v.format(**values) for k, v in DEFINITIONS.items()}
+
+
+# --- dashboards -------------------------------------------------------------------
+
+
+def dashboard_pages(
+    schema: CommerceSchema,
+    ctx: ProcessContext,
+    *,
+    items_title: str = "",
+    customers_title: str = "Customers",
+) -> list[DashboardPage]:
+    """The pages every selling business gets, in the business's words.
+    Widgets the data can't fill are dropped when the report is built."""
+    s = with_terms(schema, ctx)
+    w = s.words
+    orders, products, outlet = w.orders.capitalize(), w.products.capitalize(), w.outlet
+    many_places = ctx.answer("locations", "") != "one"
+    overview = [
+        Widget("kpi", "sales.revenue", span=3),
+        Widget("kpi", "sales.orders", span=3),
+        Widget("kpi", "sales.average_order_value", span=3),
+        Widget("kpi", "profit.gross_profit", span=3),
+        Widget("trend", "sales.revenue_trend", "Sales over time", span=7),
+        Widget("columns", "sales.orders_trend", f"{orders} over time", span=5),
+        Widget("ranking", "products.best", f"Top {w.products}", "revenue", span=4),
+        Widget("donut", "products.categories", "Sales by category", "revenue", span=4),
+        Widget("donut", "sales.by_payment", "How customers paid", "amount", span=4),
+        Widget(
+            "ranking",
+            "outlets.compare",
+            f"Sales by {outlet}",
+            "amount",
+            span=6,
+            filter="outlet",
+        ),
+        Widget("columns", "sales.by_weekday", "Busiest days of the week", "amount", span=6),
+    ]
+    performance = [
+        Widget("kpi", "sales.revenue", span=3),
+        Widget("kpi", "sales.orders", span=3),
+        Widget("kpi", "sales.average_order_value", span=3),
+        Widget("kpi", "sales.not_counted", span=3),
+        Widget(
+            "table",
+            "outlets.compare",
+            f"{w.outlets.capitalize()} compared",
+            "amount",
+            span=12,
+            filter="outlet",
+        ),
+        Widget("columns", "sales.by_weekday", "Busiest days of the week", "amount", span=7),
+        Widget("donut", "sales.by_channel", "Sales by channel", "amount", span=5),
+        Widget("table", "sales.status", f"{orders} by status", span=12),
+    ]
+    customers = [
+        Widget("kpi", "customers.customers", span=3),
+        Widget("kpi", "customers.new_customers", span=3),
+        Widget("kpi", "customers.returning_customers", span=3),
+        Widget("kpi", "customers.spend_per_customer", span=3),
+        Widget("columns", "customers.customers_trend", "Customers over time", span=7),
+        Widget(
+            "split",
+            title="New and returning",
+            refs=("customers.new_customers", "customers.returning_customers"),
+            span=5,
+        ),
+        Widget("ranking", "customers.top", "Highest-value customers", "amount", span=6),
+        Widget(
+            "columns", "customers.frequency", "How often customers came back", "customers", span=6
+        ),
+    ]
+    items = [
+        Widget("kpi", "products.products_sold", span=4),
+        Widget("kpi", "products.units_sold", span=4),
+        Widget("kpi", "products.top_product_share", span=4),
+        Widget(
+            "ranking",
+            title=f"{products} ranked",
+            value="revenue",
+            refs=("products.best", "products.lowest"),
+            toggles=("Best sellers", "Lowest sellers"),
+            span=7,
+            highlight="category",
+            full="products.all",
+        ),
+        Widget(
+            "donut",
+            "products.categories",
+            "Sales by category",
+            "revenue",
+            span=5,
+            highlight="category",
+        ),
+        Widget("trend", "products.item_trend", f"{w.product.capitalize()} sales", span=12),
+        Widget(
+            "table", "products.all", f"Every {w.product}", "revenue", span=12, highlight="category"
+        ),
+        Widget("table", "products.unsold", f"{products} with no sales", span=12),
+    ]
+    profit = [
+        Widget("kpi", "profit.gross_profit", span=3),
+        Widget("kpi", "profit.gross_margin", span=3),
+        Widget("kpi", "profit.operating_profit", span=3),
+        Widget("kpi", "profit.expenses", span=3),
+        Widget("trend", "profit.expense_trend", "Expenses over time", span=7),
+        Widget("donut", "profit.expense_categories", "Where the money went", "amount", span=5),
+        Widget("table", "profit.missing_costs", f"{products} without a cost", span=12),
+    ]
+    return [
+        DashboardPage("overview", "Sales overview", "sales", "sales", tuple(overview)),
+        DashboardPage(
+            "performance",
+            "Performance",
+            "performance",
+            "outlets" if many_places else "sales",
+            tuple(performance),
+            fallback_section="sales",
+        ),
+        DashboardPage("customers", customers_title, "customers", "customers", tuple(customers)),
+        DashboardPage("items", items_title or products, "items", "products", tuple(items)),
+        DashboardPage("profit", "Profit and costs", "profit", "profit", tuple(profit)),
+    ]
